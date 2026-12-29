@@ -1,0 +1,349 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, Bell, BookOpen, Brain,
+  CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight,
+  Circle, Clock3, Coffee, Droplets, Dumbbell, Flame, Flower2, Focus, Heart, HelpCircle,
+  Home, Leaf, Lightbulb, ListTodo, LogOut, Menu, MessageCircle, Moon, MoreHorizontal,
+  Pencil, Plus, Search, Settings, ShieldCheck, Sparkles, Sun, Target, Trash2, TrendingUp,
+  Trophy, X, Zap
+} from 'lucide-react'
+import {
+  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart,
+  ResponsiveContainer, Tooltip, XAxis, YAxis
+} from 'recharts'
+
+const today = new Date()
+const dateKey = (date = new Date()) => {
+  const y = date.getFullYear(), m = String(date.getMonth() + 1).padStart(2, '0'), d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+const makeSeed = () => {
+  const d = new Date()
+  const day = n => { const x = new Date(d); x.setDate(x.getDate() + n); return dateKey(x) }
+  const habits = [
+    { id: 1, title: 'Morning meditation', category: 'Mindfulness', icon: 'Flower2', color: '#9b7bea', frequency: 'Daily', reminder: '7:00 AM', streak: 12, progress: 82, duration: '10 min' },
+    { id: 2, title: 'Drink 8 glasses of water', category: 'Health', icon: 'Droplets', color: '#67a9e8', frequency: 'Daily', reminder: '9:00 AM', streak: 8, progress: 68, duration: 'Throughout the day' },
+    { id: 3, title: 'Read 20 pages', category: 'Learning', icon: 'BookOpen', color: '#e7a65b', frequency: 'Daily', reminder: '8:30 PM', streak: 5, progress: 54, duration: '20 min' },
+    { id: 4, title: 'Morning workout', category: 'Fitness', icon: 'Dumbbell', color: '#e87688', frequency: 'Weekly', reminder: '6:30 AM', streak: 6, progress: 75, duration: '30 min' },
+    { id: 5, title: 'Plan tomorrow', category: 'Productivity', icon: 'Target', color: '#7185e8', frequency: 'Daily', reminder: '9:00 PM', streak: 3, progress: 43, duration: '5 min' },
+    { id: 6, title: 'Write in journal', category: 'Personal', icon: 'Pencil', color: '#56b69b', frequency: 'Daily', reminder: '9:15 PM', streak: 9, progress: 91, duration: '5 min' },
+  ]
+  const completed = {}
+  ;[-6, -5, -4, -3, -2, -1, 0].forEach((offset, i) => { completed[day(offset)] = habits.filter((_, n) => (n + i) % 4 !== 0).map(h => h.id) })
+  return {
+    habits, completed,
+    goals: [
+      { id: 11, title: 'Read 12 books this year', category: 'Learning', current: 7, target: 12, due: day(38), color: '#9b7bea' },
+      { id: 12, title: 'Run my first 10K', category: 'Fitness', current: 6, target: 10, due: day(66), color: '#efa071' },
+      { id: 13, title: 'Build a mindful morning', category: 'Wellness', current: 18, target: 30, due: day(24), color: '#67bda3' },
+    ],
+    tasks: [
+      { id: 21, title: 'Review weekly priorities', time: '9:00 AM', priority: 'High', done: true },
+      { id: 22, title: 'Finish project proposal', time: '11:30 AM', priority: 'High', done: false },
+      { id: 23, title: 'Take a proper lunch break', time: '1:00 PM', priority: 'Medium', done: false },
+      { id: 24, title: 'Reply to team messages', time: '3:00 PM', priority: 'Low', done: false },
+    ],
+    water: 5, sleep: 7.5, mood: 'Good', mindful: 12, theme: 'light', settings: { reminders: true, weekly: true, privacy: true },
+    chats: [{ role: 'assistant', text: 'Good morning, Alex! ☀️ I noticed you’ve been consistent with your morning meditation this week. Small, steady steps are creating a lovely rhythm. What would you like to focus on today?' }]
+  }
+}
+const loadData = () => {
+  try { return { ...makeSeed(), ...JSON.parse(localStorage.getItem('habitsphere-data') || '{}') } } catch { return makeSeed() }
+}
+const navGroups = [
+  { title: 'OVERVIEW', items: [['Dashboard', Home], ['My Habits', CheckCircle2], ['Habit Calendar', CalendarDays], ['Goals', Target]] },
+  { title: 'YOUR LIFE', items: [['Wellness', Heart], ['Productivity', Zap], ['AI Assistant', Sparkles]] },
+  { title: 'INSIGHTS', items: [['Analytics', BarChart3], ['Settings', Settings]] },
+]
+const categoryColors = { Health: '#67a9e8', Fitness: '#e87688', Learning: '#e7a65b', Productivity: '#7185e8', Mindfulness: '#9b7bea', Personal: '#56b69b', Wellness: '#56b69b' }
+const iconMap = { Flower2, Droplets, BookOpen, Dumbbell, Target, Pencil, Heart, Activity, Brain, Coffee, Leaf }
+const weekData = [{ day: 'Mon', done: 4, total: 6 }, { day: 'Tue', done: 5, total: 6 }, { day: 'Wed', done: 3, total: 6 }, { day: 'Thu', done: 6, total: 6 }, { day: 'Fri', done: 4, total: 6 }, { day: 'Sat', done: 5, total: 6 }, { day: 'Sun', done: 4, total: 6 }]
+const formatDate = d => d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
+
+function IconTile({ icon: Icon, color = '#8d73e8', size = 42 }) {
+  return <span className="icon-tile" style={{ '--tile-color': color, width: size, height: size }}><Icon size={size * .46} strokeWidth={1.9} /></span>
+}
+function Button({ children, variant = 'primary', className = '', ...props }) { return <button className={`button button-${variant} ${className}`} {...props}>{children}</button> }
+function Card({ children, className = '', ...props }) { return <section className={`card ${className}`} {...props}>{children}</section> }
+function SectionTitle({ title, subtitle, action }) {
+  return <div className="section-title"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div>{action}</div>
+}
+function ProgressBar({ value, color = '#8b70e8' }) { return <div className="progress-track"><span style={{ width: `${Math.min(100, value)}%`, background: color }} /></div> }
+function EmptyState({ icon: Icon = Circle, title, text, action }) {
+  return <div className="empty-state"><span className="empty-icon"><Icon size={23} /></span><strong>{title}</strong><p>{text}</p>{action}</div>
+}
+
+function Modal({ title, onClose, children }) {
+  useEffect(() => {
+    const handle = e => { if (e.key === 'Escape') onClose() }
+    window.addEventListener('keydown', handle)
+    return () => window.removeEventListener('keydown', handle)
+  }, [onClose])
+  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><div className="modal"><div className="modal-head"><h2>{title}</h2><button className="icon-button" onClick={onClose}><X size={19} /></button></div>{children}</div></div>
+}
+
+function App() {
+  const [data, setData] = useState(loadData)
+  const [page, setPage] = useState('Dashboard')
+  const [collapsed, setCollapsed] = useState(false)
+  const [mobileNav, setMobileNav] = useState(false)
+  const [query, setQuery] = useState('')
+  const [modal, setModal] = useState(null)
+  const [category, setCategory] = useState('All')
+  const [selectedDate, setSelectedDate] = useState(dateKey())
+  const [calendarMonth, setCalendarMonth] = useState(new Date(today.getFullYear(), today.getMonth(), 1))
+  const [noticeOpen, setNoticeOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
+  const [toast, setToast] = useState('')
+
+  useEffect(() => { localStorage.setItem('habitsphere-data', JSON.stringify(data)); document.documentElement.dataset.theme = data.theme || 'light' }, [data])
+  const update = patch => setData(prev => ({ ...prev, ...patch }))
+  const notify = message => { setToast(message); window.setTimeout(() => setToast(''), 2400) }
+  const completedToday = data.completed?.[dateKey()] || []
+  const completionPct = data.habits.length ? Math.round(completedToday.length / data.habits.length * 100) : 0
+  const firstName = 'Alex'
+
+  const toggleHabit = id => {
+    const key = dateKey()
+    const current = data.completed?.[key] || []
+    update({ completed: { ...data.completed, [key]: current.includes(id) ? current.filter(x => x !== id) : [...current, id] } })
+  }
+  const saveHabit = form => {
+    if (modal?.item) update({ habits: data.habits.map(h => h.id === modal.item.id ? { ...h, ...form } : h) })
+    else update({ habits: [...data.habits, { ...form, id: Date.now(), streak: 0, progress: 0, color: categoryColors[form.category] || '#8d73e8' }] })
+    setModal(null); notify(modal?.item ? 'Habit updated' : 'New habit added')
+  }
+  const saveGoal = form => {
+    if (modal?.item) update({ goals: data.goals.map(g => g.id === modal.item.id ? { ...g, ...form } : g) })
+    else update({ goals: [...data.goals, { ...form, id: Date.now(), current: 0, color: categoryColors[form.category] || '#8d73e8' }] })
+    setModal(null); notify(modal?.item ? 'Goal updated' : 'Goal created')
+  }
+  const saveTask = form => {
+    if (modal?.item) update({ tasks: data.tasks.map(t => t.id === modal.item.id ? { ...t, ...form } : t) })
+    else update({ tasks: [...data.tasks, { ...form, id: Date.now(), done: false }] })
+    setModal(null); notify(modal?.item ? 'Task updated' : 'Task added')
+  }
+  const remove = (key, id, label) => { update({ [key]: data[key].filter(item => item.id !== id) }); setModal(null); notify(`${label} deleted`) }
+
+  const pageTitles = {
+    Dashboard: ['Your daily rhythm, reimagined', 'A little progress each day adds up to big results.'],
+    'My Habits': ['Make consistency your superpower', 'Small actions. Meaningful change. Your habits, your way.'],
+    'Habit Calendar': ['A month of showing up', 'Every dot is a small promise you kept to yourself.'],
+    Goals: ['Big dreams, broken down', 'Turn your intentions into milestones worth celebrating.'],
+    Wellness: ['Take care of your whole self', 'Your wellbeing is the foundation for everything else.'],
+    Productivity: ['Make space for what matters', 'Focus on the work that moves you forward.'],
+    'AI Assistant': ['Your personal growth companion', 'A thoughtful nudge, whenever you need one.'],
+    Analytics: ['Your progress, in perspective', 'Notice the patterns. Celebrate how far you’ve come.'],
+    Settings: ['Make HabitsSphere feel like yours', 'Your preferences, your pace, your personal space.'],
+  }
+  const changePage = target => { setPage(target); setMobileNav(false); setQuery('') }
+
+  return <div className={`app-shell ${collapsed ? 'sidebar-collapsed' : ''}`}>
+    {mobileNav && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
+    <aside className={`sidebar ${mobileNav ? 'mobile-open' : ''}`}>
+      <div className="brand-row"><span className="brand-mark"><span /><span /><span /><span /></span>{!collapsed && <div className="brand-copy"><b>habits<span>sphere</span></b><small>BUILD BETTER DAYS</small></div>}<button className="collapse-btn" aria-label="Collapse sidebar" onClick={() => setCollapsed(!collapsed)}><ChevronLeft size={17} /></button></div>
+      <div className="sidebar-tagline">{!collapsed && <><span>✦</span> Build better habits. Live better days.</>}</div>
+      <nav className="side-nav">{navGroups.map(group => <div className="nav-group" key={group.title}>{!collapsed && <div className="nav-label">{group.title}</div>}{group.items.map(([label, Icon]) => <button key={label} title={collapsed ? label : ''} className={`nav-item ${page === label ? 'active' : ''}`} onClick={() => changePage(label)}><Icon size={18} strokeWidth={1.8} /><span>{!collapsed && label}</span>{label === 'AI Assistant' && !collapsed && <span className="nav-new">NEW</span>}</button>)}</div>)}</nav>
+      <div className="sidebar-bottom">
+        {!collapsed && <div className="sidebar-tip"><div className="tip-glow"><Sparkles size={16} /></div><strong>A little goes a long way</strong><p>Your consistency is creating something wonderful.</p><button onClick={() => changePage('Analytics')}>View your progress <ArrowRight size={13} /></button></div>}
+        <button className="side-profile" onClick={() => changePage('Settings')}><div className="avatar">A</div>{!collapsed && <div className="profile-label"><b>Alex Morgan</b><span>Free plan</span></div>}{!collapsed && <MoreHorizontal size={19} className="profile-more" />}</button>
+      </div>
+    </aside>
+
+    <main className="main-area">
+      <header className="topbar">
+        <div className="topbar-left"><button className="mobile-menu icon-button" onClick={() => setMobileNav(true)} aria-label="Open menu"><Menu size={21} /></button><div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><b>{page}</b></div></div>
+        <div className="topbar-actions">
+          <label className="search-box"><Search size={16} /><input placeholder="Search anything..." value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && query) changePage('My Habits') }} /><kbd>⌘ K</kbd></label>
+          <div className="popover-wrap"><button className="icon-button notify-button" aria-label="Notifications" onClick={() => setNoticeOpen(!noticeOpen)}><Bell size={18} /><i /></button>{noticeOpen && <div className="popover notification-pop"><div className="popover-heading">Notifications <span className="unread-dot">2 new</span></div><div className="notice-item"><span className="notice-icon purple"><Flame size={15} /></span><span><b>7-day streak!</b><small>You’re building a beautiful rhythm.</small></span></div><div className="notice-item"><span className="notice-icon blue"><Target size={15} /></span><span><b>Goal check-in</b><small>Your mindful morning goal is 60% there.</small></span></div><button className="popover-link" onClick={() => setNoticeOpen(false)}>Mark all as read</button></div>}</div>
+          <button className="icon-button" aria-label="Toggle theme" onClick={() => update({ theme: data.theme === 'dark' ? 'light' : 'dark' })}>{data.theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
+          <div className="popover-wrap"><button className="top-avatar" onClick={() => setProfileOpen(!profileOpen)}>A<ChevronDown size={13} /></button>{profileOpen && <div className="popover profile-pop"><b>Alex Morgan</b><small>alex.morgan@email.com</small><button onClick={() => { setProfileOpen(false); changePage('Settings') }}><Settings size={15} /> Account settings</button><button onClick={() => { setProfileOpen(false); notify('You’re all caught up!') }}><LogOut size={15} /> Sign out</button></div>}</div>
+        </div>
+      </header>
+      <div className="page-scroll"><div className="page-content">
+        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot" /> YOUR PERSONAL SPACE <span className="eyebrow-date">{formatDate(today)}</span></div><h1>{page === 'Dashboard' ? `Good ${today.getHours() < 12 ? 'morning' : today.getHours() < 17 ? 'afternoon' : 'evening'}, ${firstName}` : pageTitles[page][0]}<span className="heading-sparkle">✦</span></h1><p>{page === 'Dashboard' ? pageTitles[page][1] : pageTitles[page][1]}</p></div>
+          {page === 'Dashboard' && <Button onClick={() => setModal({ type: 'habit' })}><Plus size={16} /> New habit</Button>}
+        </div>
+        {page === 'Dashboard' && <Dashboard data={data} completed={completedToday} completionPct={completionPct} onToggle={toggleHabit} onPage={changePage} />}
+        {page === 'My Habits' && <HabitsPage data={data} query={query} category={category} setCategory={setCategory} onAdd={() => setModal({ type: 'habit' })} onEdit={item => setModal({ type: 'habit', item })} onDelete={item => setModal({ type: 'confirm', item, kind: 'habit' })} onToggle={toggleHabit} completed={completedToday} />}
+        {page === 'Habit Calendar' && <CalendarPage data={data} month={calendarMonth} setMonth={setCalendarMonth} selected={selectedDate} setSelected={setSelectedDate} />}
+        {page === 'Goals' && <GoalsPage data={data} onAdd={() => setModal({ type: 'goal' })} onEdit={item => setModal({ type: 'goal', item })} onDelete={item => setModal({ type: 'confirm', item, kind: 'goal' })} onProgress={goal => update({ goals: data.goals.map(g => g.id === goal.id ? { ...g, current: Math.min(g.target, g.current + 1) } : g) })} />}
+        {page === 'Wellness' && <WellnessPage data={data} update={update} />}
+        {page === 'Productivity' && <ProductivityPage data={data} update={update} onAdd={() => setModal({ type: 'task' })} onEdit={item => setModal({ type: 'task', item })} onDelete={item => setModal({ type: 'confirm', item, kind: 'task' })} />}
+        {page === 'AI Assistant' && <AssistantPage data={data} update={update} />}
+        {page === 'Analytics' && <AnalyticsPage data={data} />}
+        {page === 'Settings' && <SettingsPage data={data} update={update} notify={notify} />}
+        <footer className="footer-note"><span>✦</span> One day at a time. You’re doing beautifully. <span>✦</span></footer>
+      </div></div>
+    </main>
+    {modal && <Modal title={modal.type === 'confirm' ? `Delete ${modal.kind}?` : `${modal.item ? 'Edit' : 'Create'} ${modal.type === 'habit' ? 'habit' : modal.type}`} onClose={() => setModal(null)}>
+      {modal.type === 'habit' && <EntityForm type="habit" item={modal.item} onSave={saveHabit} onCancel={() => setModal(null)} />}
+      {modal.type === 'goal' && <EntityForm type="goal" item={modal.item} onSave={saveGoal} onCancel={() => setModal(null)} />}
+      {modal.type === 'task' && <EntityForm type="task" item={modal.item} onSave={saveTask} onCancel={() => setModal(null)} />}
+      {modal.type === 'confirm' && <div className="confirm-content"><p>This will permanently remove <b>{modal.item.title}</b>. This action can’t be undone.</p><div className="modal-actions"><Button variant="ghost" onClick={() => setModal(null)}>Cancel</Button><Button variant="danger" onClick={() => remove(modal.kind === 'habit' ? 'habits' : modal.kind === 'goal' ? 'goals' : 'tasks', modal.item.id, modal.kind)}>Delete {modal.kind}</Button></div></div>}
+    </Modal>}
+    {toast && <div className="toast"><CheckCircle2 size={17} /> {toast}</div>}
+  </div>
+}
+
+function Dashboard({ data, completed, completionPct, onToggle, onPage }) {
+  const habits = data.habits.slice(0, 5)
+  const consistency = Math.round(weekData.reduce((sum, d) => sum + d.done / d.total, 0) / weekData.length * 100)
+  const activeStreak = Math.max(0, ...data.habits.map(h => h.streak))
+  return <>
+    <div className="stats-grid">
+      <Card className="progress-card"><div className="stat-top"><span>DAILY PROGRESS</span><span className="stat-icon purple-bg"><Activity size={17} /></span></div><div className="progress-stat-row"><div className="ring" style={{ '--progress': `${completionPct * 3.6}deg` }}><div><b>{completionPct}<small>%</small></b><span>complete</span></div></div><div className="progress-copy"><b>{completed.length} of {data.habits.length}</b><span>habits completed</span><small><span className="tiny-up"><ArrowUpRight size={12} /> Keep it up</span></small></div></div></Card>
+      <StatCard label="ACTIVE HABITS" value={data.habits.length} note="A little better every day" icon={CheckCircle2} color="blue" trend="+2 this month" />
+      <StatCard label="CURRENT STREAK" value={`${activeStreak} days`} note="Your longest is 21 days" icon={Flame} color="orange" trend="Personal best!" />
+      <StatCard label="WEEKLY CONSISTENCY" value={`${consistency}%`} note="You’re finding your rhythm" icon={TrendingUp} color="green" trend="+8% this week" />
+    </div>
+    <div className="dashboard-grid">
+      <Card className="today-card"><div className="card-header"><div><h3>Today’s habits <span className="count-pill">{completed.length}/{data.habits.length}</span></h3><p>Little wins make a lovely day.</p></div><button className="text-link" onClick={() => onPage('My Habits')}>See all <ArrowRight size={14} /></button></div>
+        <div className="habit-check-list">{habits.length ? habits.map(h => { const Icon = iconMap[h.icon] || Circle, done = completed.includes(h.id); return <div className={`habit-check-row ${done ? 'is-done' : ''}`} key={h.id}><IconTile icon={Icon} color={h.color} size={39} /><div className="habit-row-copy"><b>{h.title}</b><span>{h.duration} <i>·</i> {h.category}</span></div><button className={`check-button ${done ? 'checked' : ''}`} onClick={() => onToggle(h.id)} aria-label={`${done ? 'Undo' : 'Complete'} ${h.title}`}>{done && <Check size={16} />}</button></div> }) : <EmptyState icon={CheckCircle2} title="Start with one small habit" text="Add a habit and make today count." />}</div>
+        <button className="habit-add-row" onClick={() => onPage('My Habits')}><span><Plus size={16} /></span> Explore all habits <ArrowRight size={14} /></button>
+      </Card>
+      <Card className="weekly-card"><div className="card-header"><div><h3>Your weekly rhythm</h3><p>Look at you, showing up ✨</p></div><button className="more-btn" onClick={() => onPage('Analytics')}><MoreHorizontal size={19} /></button></div><div className="weekly-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={weekData} barSize={19} margin={{ top: 10, right: 4, bottom: 0, left: -24 }}><CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="4 5" /><XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 11 }} dy={9} /><YAxis hide domain={[0, 6]} /><Tooltip cursor={{ fill: 'rgba(137,113,229,.07)' }} contentStyle={{ background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 12, boxShadow: 'var(--shadow)' }} /><Bar dataKey="done" radius={[8, 8, 8, 8]}><Cell fill="#a28de9" /><Cell fill="#8a72e6" /><Cell fill="#b9a9ee" /><Cell fill="#785fe0" /><Cell fill="#a28de9" /><Cell fill="#8a72e6" /><Cell fill="#a28de9" /></Bar></BarChart></ResponsiveContainer></div><div className="chart-legend"><span><i className="legend-dot" /> Habits completed</span><b>4.4 <small>/ 6 avg.</small></b></div></Card>
+    </div>
+    <div className="dashboard-bottom">
+      <Card className="overview-card"><div className="card-header"><div><h3>Habit overview</h3><p>Your steady progress, at a glance.</p></div><button className="text-link" onClick={() => onPage('Analytics')}>Details <ArrowRight size={14} /></button></div><div className="overview-list">{data.habits.slice(0, 4).map(h => { const Icon = iconMap[h.icon] || Circle; return <div className="overview-row" key={h.id}><IconTile icon={Icon} color={h.color} size={34} /><b>{h.title}</b><ProgressBar value={h.progress} color={h.color} /><span>{h.progress}%</span></div> })}</div></Card>
+      <Card className="goal-mini-card"><div className="card-header"><div><h3>Goals in bloom <span>🌱</span></h3><p>Every milestone matters.</p></div><button className="text-link" onClick={() => onPage('Goals')}>All goals <ArrowRight size={14} /></button></div><div className="goal-mini-list">{data.goals.slice(0, 2).map(goal => <div className="goal-mini" key={goal.id}><div className="goal-mini-heading"><span>{goal.title}</span><b>{Math.round(goal.current / goal.target * 100)}%</b></div><ProgressBar value={goal.current / goal.target * 100} color={goal.color} /><small>{goal.current} of {goal.target} milestones</small></div>)}{!data.goals.length && <EmptyState icon={Target} title="No goals yet" text="Dream a little and set your first goal." />}</div></Card>
+      <div className="insight-card"><div className="insight-top"><span className="insight-icon"><Sparkles size={17} /></span><span>YOUR AI INSIGHT</span><MoreHorizontal size={18} /></div><h3>You’re building a<br /><em>beautiful rhythm.</em></h3><p>You complete 28% more habits on days you start with meditation. That’s your superpower—keep leaning into it.</p><button onClick={() => onPage('AI Assistant')}>Let’s talk about it <ArrowRight size={14} /></button><span className="insight-orb" /></div>
+    </div>
+    <div className="dashboard-footer-row"><div className="mini-wellness"><span className="wellness-sun"><Sun size={19} /></span><div><b>How are you feeling today?</b><small>A quick check-in can make all the difference.</small></div><button onClick={() => onPage('Wellness')}>Check in <ArrowRight size={14} /></button></div><div className="streak-note"><span>🔥</span><div><b>{activeStreak} day streak</b><small>You’re on a roll. Keep going!</small></div></div></div>
+  </>
+}
+
+function StatCard({ label, value, note, icon: Icon, color, trend }) {
+  return <Card className="stat-card"><div className="stat-top"><span>{label}</span><span className={`stat-icon ${color}-bg`}><Icon size={17} /></span></div><div className="stat-number">{value}</div><div className="stat-note">{note}</div><div className={`stat-trend ${color}-text`}>{color === 'orange' ? <Flame size={13} /> : <ArrowUpRight size={14} />} {trend}</div></Card>
+}
+
+function HabitsPage({ data, query, category, setCategory, onAdd, onEdit, onDelete, onToggle, completed }) {
+  const categories = ['All', 'Health', 'Fitness', 'Learning', 'Productivity', 'Mindfulness', 'Personal']
+  const filtered = data.habits.filter(h => (category === 'All' || h.category === category) && h.title.toLowerCase().includes(query.toLowerCase()))
+  return <>
+    <div className="page-toolbar"><div className="filter-tabs">{categories.map(c => <button className={category === c ? 'selected' : ''} key={c} onClick={() => setCategory(c)}>{c}{c === 'All' && <span>{data.habits.length}</span>}</button>)}</div><Button onClick={onAdd}><Plus size={16} /> Add a habit</Button></div>
+    <div className="habit-card-grid">{filtered.map(h => { const Icon = iconMap[h.icon] || Circle, done = completed.includes(h.id); return <Card className="managed-habit" key={h.id}><div className="managed-top"><IconTile icon={Icon} color={h.color} size={47} /><button className="more-btn" onClick={() => onEdit(h)} aria-label={`Edit ${h.title}`}><MoreHorizontal size={19} /></button></div><div className="managed-title-row"><h3>{h.title}</h3>{done && <span className="done-badge"><Check size={11} /> Done</span>}</div><div className="habit-meta"><span className="category-chip" style={{ '--chip-color': h.color }}>{h.category}</span><span><Clock3 size={12} /> {h.frequency}</span></div><div className="managed-progress-label"><span>Weekly progress</span><b>{h.progress}%</b></div><ProgressBar value={h.progress} color={h.color} /><div className="managed-bottom"><span className="streak-label"><Flame size={14} /> {h.streak} day streak</span><button className={`mark-button ${done ? 'marked' : ''}`} onClick={() => onToggle(h.id)}>{done ? <><Check size={14} /> Completed</> : 'Mark done'}</button></div><div className="card-hover-actions"><button title="Edit habit" onClick={() => onEdit(h)}><Pencil size={14} /></button><button title="Delete habit" onClick={() => onDelete(h)}><Trash2 size={14} /></button></div></Card> })}</div>
+    {!filtered.length && <Card><EmptyState icon={Search} title="No habits found" text={query ? `We couldn’t find a habit matching “${query}”.` : 'Try a different category, or create your first habit.'} action={<Button variant="soft" onClick={onAdd}><Plus size={15} /> Create a habit</Button>} /></Card>}
+    <div className="habit-encouragement"><span>✦</span><b>Progress, not perfection.</b> Every time you return to your habits, you’re moving forward.</div>
+  </>
+}
+
+function CalendarPage({ data, month, setMonth, selected, setSelected }) {
+  const year = month.getFullYear(), monthIndex = month.getMonth(), firstDay = new Date(year, monthIndex, 1).getDay(), days = new Date(year, monthIndex + 1, 0).getDate()
+  const cells = [...Array(firstDay).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)]
+  const chosen = new Date(`${selected}T12:00:00`), selectedHabits = data.completed?.[selected] || []
+  const move = n => setMonth(new Date(year, monthIndex + n, 1))
+  return <div className="calendar-layout"><Card className="calendar-card"><div className="calendar-toolbar"><div><h3>{month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h3><p>Your consistency, one day at a time.</p></div><div className="month-nav"><button onClick={() => move(-1)} aria-label="Previous month"><ChevronLeft size={17} /></button><button onClick={() => setMonth(new Date(today.getFullYear(), today.getMonth(), 1))}>Today</button><button onClick={() => move(1)} aria-label="Next month"><ChevronRight size={17} /></button></div></div>
+    <div className="calendar-grid">{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => <div key={d} className="calendar-weekday">{d}</div>)}{cells.map((day, i) => { const date = day ? dateKey(new Date(year, monthIndex, day)) : '', count = data.completed?.[date]?.length || 0, isToday = date === dateKey(), isSelected = date === selected, isPast = date && date < dateKey(); return <button key={`${i}-${day}`} disabled={!day} onClick={() => setSelected(date)} className={`calendar-day ${!day ? 'blank' : ''} ${isToday ? 'is-today' : ''} ${isSelected ? 'is-selected' : ''}`}><span>{day}</span>{day && <div className="day-dots">{count >= 5 ? <i className="many-dots" /> : count ? Array.from({ length: Math.min(count, 4) }, (_, n) => <i key={n} />) : isPast && <i className="missed-day-dot" />}</div>}</button> })}</div>
+    <div className="calendar-legend"><span><i className="legend-dot" /> Completed</span><span><i className="legend-dot missed" /> Missed</span><span><i className="legend-dot today-dot" /> Today</span></div>
+    </Card>
+    <Card className="date-detail"><div className="detail-date-label">YOUR DAY</div><div className="detail-date-number">{chosen.toLocaleDateString('en-US', { day: '2-digit' })}</div><h3>{chosen.toLocaleDateString('en-US', { weekday: 'long', month: 'long' })}</h3><p className="detail-sub">{selected === dateKey() ? 'Today’s little wins' : 'A look back at your progress'}</p><div className="detail-summary"><span><CheckCircle2 size={16} /> Completed</span><b>{selectedHabits.length} <small>/ {data.habits.length}</small></b></div><ProgressBar value={data.habits.length ? selectedHabits.length / data.habits.length * 100 : 0} /><div className="date-habits-list">{data.habits.length ? data.habits.map(h => { const Icon = iconMap[h.icon] || Circle, done = selectedHabits.includes(h.id); return <div key={h.id} className="date-habit"><IconTile icon={Icon} color={h.color} size={33} /><span>{h.title}</span>{done ? <CheckCircle2 className="date-done" size={17} /> : <Circle className="date-missed" size={17} />}</div> }) : <EmptyState icon={CheckCircle2} title="No habits to track" text="Add a habit to see your progress here." />}</div></Card>
+  </div>
+}
+
+function GoalsPage({ data, onAdd, onEdit, onDelete, onProgress }) {
+  const active = data.goals.filter(g => g.current < g.target), done = data.goals.filter(g => g.current >= g.target)
+  return <>
+    <div className="goals-banner"><div className="goal-banner-icon"><Trophy size={21} /></div><div><b>Your dreams deserve a deadline.</b><p>Every milestone is a reason to be proud of yourself.</p></div><Button variant="white" onClick={onAdd}><Plus size={15} /> New goal</Button></div>
+    <SectionTitle title="In progress" subtitle={`${active.length} goals you’re growing toward`} action={<span className="soft-count">{active.length} active</span>} />
+    <div className="goal-grid">{active.map(g => <GoalCard key={g.id} goal={g} onEdit={onEdit} onDelete={onDelete} onProgress={onProgress} />)}</div>
+    {done.length > 0 && <><SectionTitle title="Goals achieved" subtitle="Look at everything you’ve accomplished." /><div className="goal-grid">{done.map(g => <GoalCard key={g.id} goal={g} onEdit={onEdit} onDelete={onDelete} onProgress={onProgress} completed />)}</div></>}
+    {!data.goals.length && <Card><EmptyState icon={Target} title="Your next chapter starts here" text="Create a goal and turn a big idea into small, doable steps." action={<Button onClick={onAdd}><Plus size={15} /> Create your first goal</Button>} /></Card>}
+  </>
+}
+function GoalCard({ goal, onEdit, onDelete, onProgress, completed }) {
+  const pct = Math.min(100, Math.round(goal.current / goal.target * 100))
+  return <Card className={`goal-card ${completed ? 'goal-complete' : ''}`}><div className="goal-card-top"><span className="goal-category" style={{ '--chip-color': goal.color }}>{goal.category}</span><div className="action-pair"><button onClick={() => onEdit(goal)} aria-label="Edit goal"><Pencil size={14} /></button><button onClick={() => onDelete(goal)} aria-label="Delete goal"><Trash2 size={14} /></button></div></div><div className="goal-medal" style={{ '--goal-color': goal.color }}>{completed ? <Trophy size={22} /> : <Target size={22} />}</div><h3>{goal.title}</h3><p className="goal-deadline"><CalendarDays size={13} /> Target date · {new Date(`${goal.due}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p><div className="goal-progress-copy"><span>Milestones</span><b>{goal.current} <small>/ {goal.target}</small></b></div><ProgressBar value={pct} color={goal.color} /><div className="goal-card-footer"><span>{pct}% complete</span>{completed ? <span className="achieved-label"><CheckCircle2 size={13} /> Achieved</span> : <button onClick={() => onProgress(goal)}><Plus size={13} /> Add progress</button>}</div></Card>
+}
+
+function WellnessPage({ data, update }) {
+  const [waterTarget, setWaterTarget] = useState(8)
+  const moods = [{ name: 'Great', emoji: '😄' }, { name: 'Good', emoji: '🙂' }, { name: 'Okay', emoji: '😐' }, { name: 'Low', emoji: '😔' }, { name: 'Stressed', emoji: '😣' }]
+  const wellnessWeek = [{ day: 'M', score: 72 }, { day: 'T', score: 86 }, { day: 'W', score: 65 }, { day: 'T', score: 92 }, { day: 'F', score: 78 }, { day: 'S', score: 88 }, { day: 'S', score: 82 }]
+  return <>
+    <div className="wellness-banner"><span className="wellness-banner-emoji">🌿</span><div><b>Give yourself a moment.</b><p>Wellness isn’t a destination—it’s how you care for yourself along the way.</p></div><span className="banner-sun">☀️</span></div>
+    <SectionTitle title="Your daily wellbeing" subtitle="A gentle check-in with yourself." />
+    <div className="wellness-grid">
+      <Card className="water-card"><div className="wellness-card-title"><IconTile icon={Droplets} color="#6eafe9" size={40} /><div><h3>Water intake</h3><p>Stay hydrated, feel your best.</p></div><span className="more-btn" aria-hidden="true"><MoreHorizontal size={19} /></span></div><div className="water-progress"><div className="water-amount"><strong>{data.water}</strong><span> / {waterTarget} glasses</span><small>{Math.round(data.water / waterTarget * 100)}% of daily goal</small></div><div className="water-glass"><div style={{ height: `${Math.min(100, data.water / waterTarget * 100)}%` }} /><Droplets size={23} /></div></div><div className="water-dots">{Array.from({ length: waterTarget }, (_, i) => <span className={i < data.water ? 'filled' : ''} key={i}><Droplets size={15} /></span>)}</div><div className="wellness-actions"><button onClick={() => update({ water: Math.max(0, data.water - 1) })}>− Remove one</button><Button variant="soft" onClick={() => update({ water: Math.min(waterTarget, data.water + 1) })}><Plus size={14} /> Log a glass</Button></div><label className="target-select">Daily goal <select value={waterTarget} onChange={e => setWaterTarget(Number(e.target.value))}><option value="6">6 glasses</option><option value="8">8 glasses</option><option value="10">10 glasses</option><option value="12">12 glasses</option></select></label></Card>
+      <Card className="sleep-card"><div className="wellness-card-title"><IconTile icon={Moon} color="#8880da" size={40} /><div><h3>Sleep tracker</h3><p>Rest well, rise gently.</p></div><span className="more-btn" aria-hidden="true"><MoreHorizontal size={19} /></span></div><div className="sleep-amount"><strong>{Number(data.sleep).toFixed(1)}</strong><span>hrs</span><div className="sleep-quality"><span>↗</span> Restful night</div></div><div className="sleep-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={[{ t: '10pm', v: 22 }, { t: '12am', v: 42 }, { t: '2am', v: 32 }, { t: '4am', v: 64 }, { t: '6am', v: 48 }, { t: '8am', v: 79 }]}><defs><linearGradient id="sleepGrad" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#9385e8" stopOpacity=".34" /><stop offset="95%" stopColor="#9385e8" stopOpacity="0" /></linearGradient></defs><Area type="monotone" dataKey="v" stroke="#9583e6" strokeWidth={2} fill="url(#sleepGrad)" /></AreaChart></ResponsiveContainer></div><div className="sleep-controls"><span>Last night’s sleep</span><label><input type="number" min="0" max="24" step=".5" value={data.sleep} onChange={e => update({ sleep: Number(e.target.value) })} /> hrs</label></div></Card>
+      <Card className="mood-card"><div className="wellness-card-title"><IconTile icon={Heart} color="#e98da2" size={40} /><div><h3>Mood check-in</h3><p>There’s no wrong way to feel.</p></div></div><div className="mood-prompt">How are you feeling today?</div><div className="mood-options">{moods.map(m => <button key={m.name} className={data.mood === m.name ? 'mood-selected' : ''} onClick={() => update({ mood: m.name })}><span>{m.emoji}</span><small>{m.name}</small></button>)}</div><div className="mood-selected-note"><Sparkles size={15} /> {data.mood ? `Feeling ${data.mood.toLowerCase()} is part of your journey.` : 'Choose the feeling closest to you.'}</div></Card>
+      <Card className="mindful-card"><div className="wellness-card-title"><IconTile icon={Brain} color="#a17ee0" size={40} /><div><h3>Mindful moments</h3><p>Find your quiet in the everyday.</p></div></div><div className="mindful-center"><div className="mindful-ring"><div><strong>{data.mindful}</strong><span>minutes</span></div></div><div><b>Your mindful time</b><small>Daily intention · 15 min</small><ProgressBar value={data.mindful / 15 * 100} color="#9b7bea" /></div></div><div className="mindful-actions"><button onClick={() => update({ mindful: Math.max(0, data.mindful - 5) })}>− 5 min</button><Button variant="soft" onClick={() => update({ mindful: data.mindful + 5 })}><Plus size={14} /> Add 5 minutes</Button></div></Card>
+    </div>
+    <Card className="wellness-week-card"><div className="card-header"><div><h3>Your week in wellbeing</h3><p>It’s not about perfect. It’s about showing up for yourself.</p></div><span className="week-score"><Heart size={14} /> 81% weekly average</span></div><div className="wellness-week-bars">{wellnessWeek.map((d, i) => <div key={i} className="wellness-week-column"><div className="week-bar-track"><span style={{ height: `${d.score}%` }} /></div><span>{d.day}</span></div>)}</div></Card>
+  </>
+}
+
+function ProductivityPage({ data, update, onAdd, onEdit, onDelete }) {
+  const [duration, setDuration] = useState(25), [seconds, setSeconds] = useState(25 * 60), [running, setRunning] = useState(false), [mode, setMode] = useState('Focus')
+  useEffect(() => { setSeconds(duration * 60) }, [duration])
+  useEffect(() => { if (!running) return undefined; const timer = window.setInterval(() => setSeconds(s => { if (s <= 1) { setRunning(false); return 0 } return s - 1 }), 1000); return () => window.clearInterval(timer) }, [running])
+  const done = data.tasks.filter(t => t.done).length
+  const toggleTask = id => update({ tasks: data.tasks.map(t => t.id === id ? { ...t, done: !t.done } : t) })
+  return <>
+    <div className="productivity-top"><div className="productivity-welcome"><span className="prod-spark">✦</span><div><b>One thing at a time.</b><p>Make today count, without doing it all at once.</p></div></div><div className="productivity-summary"><div><b>{done}<small>/{data.tasks.length}</small></b><span>tasks done</span></div><div className="summary-divider" /><div><b>{data.tasks.filter(t => t.priority === 'High' && !t.done).length}</b><span>high priority</span></div></div></div>
+    <div className="productivity-grid"><Card className="task-card"><div className="card-header"><div><h3>Today’s focus list</h3><p>{formatDate(today)}</p></div><Button variant="soft" onClick={onAdd}><Plus size={15} /> Add task</Button></div><div className="task-progress-summary"><span>{done === data.tasks.length ? 'Everything done!' : `${data.tasks.length - done} things to focus on`}</span><span>{data.tasks.length ? Math.round(done / data.tasks.length * 100) : 0}%</span><ProgressBar value={data.tasks.length ? done / data.tasks.length * 100 : 0} /></div><div className="task-list">{data.tasks.map(task => <div className={`task-row ${task.done ? 'task-done' : ''}`} key={task.id}><button className={`task-checkbox ${task.done ? 'checked' : ''}`} onClick={() => toggleTask(task.id)} aria-label={`Mark ${task.title} ${task.done ? 'incomplete' : 'complete'}`}>{task.done && <Check size={14} />}</button><div className="task-text"><b>{task.title}</b><span><Clock3 size={12} /> {task.time}</span></div><span className={`priority priority-${task.priority.toLowerCase()}`}>{task.priority}</span><button className="task-edit" onClick={() => onEdit(task)} aria-label="Edit task"><Pencil size={14} /></button><button className="task-edit delete-task" onClick={() => onDelete(task)} aria-label="Delete task"><Trash2 size={14} /></button></div>)}</div>{!data.tasks.length && <EmptyState icon={ListTodo} title="A clear slate" text="Add a task to give your day a little direction." />}</Card>
+    <Card className="pomodoro-card"><span className="focus-pill"><Focus size={13} /> FOCUS ROOM</span><h3>{mode === 'Focus' ? 'Time to focus.' : 'Take a breath.'}</h3><p>{mode === 'Focus' ? 'A little focused time goes a long way.' : 'A small pause helps you come back refreshed.'}</p><div className="timer-circle" style={{ '--timer-progress': `${seconds / (duration * 60) * 360}deg` }}><div><strong>{String(Math.floor(seconds / 60)).padStart(2, '0')}:{String(seconds % 60).padStart(2, '0')}</strong><span>{running ? 'IN THE ZONE' : 'READY WHEN YOU ARE'}</span></div></div><div className="timer-controls"><button className="timer-play" onClick={() => { if (seconds === 0) setSeconds(duration * 60); setRunning(!running) }}>{running ? 'Pause' : seconds === 0 ? 'Start again' : 'Start focus'}</button><button className="timer-reset" onClick={() => { setRunning(false); setSeconds(duration * 60) }} aria-label="Reset timer"><span>↺</span></button></div><div className="timer-modes">{['Focus', 'Short break'].map(m => <button className={mode === m ? 'mode-selected' : ''} onClick={() => { setMode(m); setRunning(false); setDuration(m === 'Focus' ? 25 : 5) }} key={m}>{m}</button>)}<select value={duration} onChange={e => setDuration(Number(e.target.value))}><option value="15">15 min</option><option value="25">25 min</option><option value="45">45 min</option></select></div></Card></div>
+    <Card className="productivity-tip"><span><Lightbulb size={18} /></span><div><b>A gentle reminder</b><p>You don’t have to do everything today. Just the next thing.</p></div><span className="tip-credit">— Your HabitsSphere coach</span></Card>
+  </>
+}
+
+function AssistantPage({ data, update }) {
+  const [draft, setDraft] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const suggestions = ['Help me build a morning routine', 'I’m having trouble staying consistent', 'Suggest a 5-minute mindfulness break']
+  const responses = [
+    'A gentle routine can start with just three things: a glass of water, two minutes of stretching, and one intention for your day. Which one feels easiest to begin with? 🌱',
+    'Consistency isn’t about never missing a day—it’s about returning when you can. Try making your habit smaller on busy days. Even two minutes counts as showing up. ✨',
+    'Try this: Sit comfortably, relax your shoulders, and take five slow breaths. With each exhale, let one thing go. You just made space for yourself. 🌿',
+    'That’s a thoughtful question. Start by choosing one small action that feels kind to your future self. We can make a plan together, one step at a time. 💜'
+  ]
+  const send = text => {
+    const message = text.trim()
+    if (!message) return
+    update({ chats: [...data.chats, { role: 'user', text: message }, { role: 'assistant', text: responses[data.chats.filter(c => c.role === 'user').length % responses.length] }] })
+    setDraft('')
+  }
+  return <div className="assistant-layout"><Card className="chat-card"><div className="chat-header"><div className="assistant-avatar"><Sparkles size={19} /></div><div><b>Your HabitsSphere coach</b><span><i /> Here for you, anytime</span></div><button className="chat-history-button" onClick={() => setHistoryOpen(!historyOpen)}><Clock3 size={15} /> History</button></div>{historyOpen && <div className="chat-history"><b>Recent conversations</b><button onClick={() => setHistoryOpen(false)}>Building a calmer morning <span>Today</span></button><button onClick={() => setHistoryOpen(false)}>Staying steady on busy days <span>Yesterday</span></button></div>}
+      <div className="chat-messages">{data.chats.map((message, i) => <div className={`chat-message ${message.role}`} key={i}>{message.role === 'assistant' && <div className="chat-bot-icon"><Sparkles size={14} /></div>}<div className="message-bubble">{message.text}<small>{message.role === 'assistant' ? 'Your coach' : 'You'} · {i === 0 ? 'Just now' : 'Now'}</small></div>{message.role === 'user' && <div className="chat-user-icon">A</div>}</div>)}</div>
+      <div className="suggestions"><span>TRY ASKING</span>{suggestions.map(s => <button key={s} onClick={() => send(s)}>{s}<ArrowUpRight size={12} /></button>)}</div><form className="chat-composer" onSubmit={e => { e.preventDefault(); send(draft) }}><input value={draft} onChange={e => setDraft(e.target.value)} placeholder="Share what’s on your mind..." /><button disabled={!draft.trim()} aria-label="Send message"><ArrowRight size={18} /></button></form><div className="chat-disclaimer"><ShieldCheck size={13} /> A kind, judgment-free space. Your chats stay on this device.</div></Card>
+      <div className="assistant-aside"><div className="assistant-aside-art"><div className="orb-ring ring-one" /><div className="orb-ring ring-two" /><span><Sparkles size={27} /></span><i>✦</i><b>✧</b></div><Card className="coach-note"><span className="coach-label"><Sparkles size={13} /> A NOTE FOR YOU</span><h3>You don’t have to have it all figured out.</h3><p>Growth isn’t a straight line. Be gentle with yourself as you find your way.</p><span className="coach-sign">With care, your coach 💜</span></Card><Card className="quick-stats"><span>YOUR JOURNEY SO FAR</span><div><b>{data.habits.length}</b><small>habits nurtured</small><i /><b>{Math.max(0, ...data.habits.map(h => h.streak))}</b><small>day best streak</small></div></Card></div></div>
+}
+
+function AnalyticsPage({ data }) {
+  const [period, setPeriod] = useState('Last 8 months')
+  const categoryData = ['Health', 'Fitness', 'Learning', 'Productivity', 'Mindfulness', 'Personal'].map((name, i) => ({ name, value: data.habits.filter(h => h.category === name).length ? Math.min(100, [84, 72, 91, 67, 88, 75][i]) : 0, color: categoryColors[name] }))
+  const monthData = [{ month: 'Jan', value: 48 }, { month: 'Feb', value: 55 }, { month: 'Mar', value: 53 }, { month: 'Apr', value: 67 }, { month: 'May', value: 62 }, { month: 'Jun', value: 78 }, { month: 'Jul', value: 72 }, { month: 'Aug', value: 86 }, { month: 'Sep', value: 76 }, { month: 'Oct', value: 89 }, { month: 'Nov', value: 83 }, { month: 'Dec', value: 92 }]
+  const trendData = period === 'Last 30 days' ? [{ month: 'Week 1', value: 61 }, { month: 'Week 2', value: 69 }, { month: 'Week 3', value: 73 }, { month: 'Week 4', value: 78 }] : period === 'This year' ? monthData : monthData.slice(0, 8)
+  return <>
+    <div className="analytics-summary"><StatCard label="COMPLETION RATE" value="78%" note="You’re showing up consistently" icon={CheckCheck} color="purple" trend="+12% from last month" /><StatCard label="BEST STREAK" value={`${Math.max(0, ...data.habits.map(h => h.streak))} days`} note="Morning meditation" icon={Flame} color="orange" trend="Keep the flame alive" /><StatCard label="TOTAL CHECK-INS" value="184" note="Small wins, adding up" icon={Activity} color="blue" trend="+24 this month" /><StatCard label="HABITS IN BLOOM" value={data.habits.length} note="Your personal growth garden" icon={Leaf} color="green" trend="Growing beautifully" /></div>
+    <div className="analytics-charts"><Card className="analytics-trend"><div className="card-header"><div><h3>Your consistency journey</h3><p>{period === 'Last 30 days' ? 'Your weekly consistency over the last month.' : 'A little more consistent, month by month.'}</p></div><select className="period-select" value={period} onChange={e => setPeriod(e.target.value)}><option>Last 8 months</option><option>Last 30 days</option><option>This year</option></select></div><div className="analytics-line"><ResponsiveContainer width="100%" height="100%"><AreaChart data={trendData} margin={{ top: 16, right: 8, left: -25, bottom: 0 }}><defs><linearGradient id="analyticsGrad" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#927be6" stopOpacity=".22" /><stop offset="95%" stopColor="#927be6" stopOpacity="0" /></linearGradient></defs><CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="4 5" /><XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 11 }} dy={9} /><YAxis axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 11 }} tickFormatter={v => `${v}%`} /><Tooltip contentStyle={{ background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 12 }} formatter={v => [`${v}%`, 'Consistency']} /><Area type="monotone" dataKey="value" stroke="#8f77e2" strokeWidth={2.5} fill="url(#analyticsGrad)" /></AreaChart></ResponsiveContainer></div></Card>
+      <Card className="category-analytics"><div className="card-header"><div><h3>Category balance</h3><p>Where your energy goes.</p></div><MoreHorizontal size={18} /></div><div className="category-chart"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={categoryData.filter(d => d.value)} dataKey="value" nameKey="name" innerRadius={66} outerRadius={91} paddingAngle={5} stroke="none">{categoryData.filter(d => d.value).map(d => <Cell key={d.name} fill={d.color} />)}</Pie><Tooltip /></PieChart></ResponsiveContainer><div className="donut-label"><b>{data.habits.length}</b><span>habits</span></div></div><div className="category-legend">{categoryData.map(c => <span key={c.name}><i style={{ background: c.color }} />{c.name}<b>{c.value}%</b></span>)}</div></Card></div>
+    <div className="analytics-bottom"><Card className="weekly-performance"><div className="card-header"><div><h3>Weekly check-ins</h3><p>Habits completed each day this week.</p></div><span className="soft-count">This week</span></div><div className="weekly-performance-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={weekData} barSize={27} margin={{ top: 12, right: 8, left: -24, bottom: 0 }}><CartesianGrid vertical={false} stroke="var(--line)" strokeDasharray="4 5" /><XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 11 }} dy={9} /><YAxis hide domain={[0, 6]} /><Tooltip contentStyle={{ background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 12 }} /><Bar dataKey="done" fill="#9b86e8" radius={[8, 8, 2, 2]} /></BarChart></ResponsiveContainer></div></Card><Card className="insight-analytics"><div className="insight-analytics-icon"><Sparkles size={18} /></div><span>YOUR PATTERN</span><h3>Momentum looks good.</h3><p>You’re most consistent on Thursdays. Try planning a little something enjoyable for the start of your week, too.</p><div className="pattern-number"><b>+18%</b><span>improvement over 8 weeks</span><ArrowUpRight size={17} /></div></Card></div>
+  </>
+}
+
+function SettingsPage({ data, update, notify }) {
+  const toggle = key => update({ settings: { ...data.settings, [key]: !data.settings[key] } })
+  return <div className="settings-layout"><div className="settings-main">
+    <Card className="settings-card"><div className="settings-section-head"><span className="settings-icon purple-bg"><MessageCircle size={17} /></span><div><h3>Profile information</h3><p>The lovely human behind these habits.</p></div></div><div className="profile-edit"><div className="profile-photo">A<button aria-label="Change profile photo" onClick={() => notify('Profile photo upload is not available in this demo')}><Pencil size={12} /></button></div><div><b>Alex Morgan</b><span>Member since January 2024</span></div><button className="text-link" onClick={() => notify('Profile details saved')}>Edit profile <Pencil size={13} /></button></div><div className="settings-fields"><label>Full name<input defaultValue="Alex Morgan" /></label><label>Email address<input defaultValue="alex.morgan@email.com" type="email" /></label><label>Time zone<select defaultValue="Pacific Time (PT)"><option>Pacific Time (PT)</option><option>Eastern Time (ET)</option><option>Central European Time (CET)</option><option>India Standard Time (IST)</option></select></label><label>First day of week<select defaultValue="Sunday"><option>Sunday</option><option>Monday</option></select></label></div><div className="settings-save"><span>Your information stays private and secure.</span><Button variant="soft" onClick={() => notify('Profile changes saved')}>Save changes</Button></div></Card>
+    <Card className="settings-card"><div className="settings-section-head"><span className="settings-icon blue-bg"><Bell size={17} /></span><div><h3>Notifications &amp; reminders</h3><p>Choose what you’d like to hear about.</p></div></div>{[['reminders', 'Habit reminders', 'A gentle nudge when it’s time for a habit.'], ['weekly', 'Weekly progress note', 'A little recap of all the lovely progress you made.']].map(([key, title, desc]) => <div className="setting-toggle-row" key={key}><div><b>{title}</b><span>{desc}</span></div><button role="switch" aria-checked={data.settings[key]} className={`switch ${data.settings[key] ? 'on' : ''}`} onClick={() => toggle(key)}><i /></button></div>)}</Card>
+    <Card className="settings-card"><div className="settings-section-head"><span className="settings-icon purple-bg"><Sun size={17} /></span><div><h3>Appearance</h3><p>A space that feels good to come back to.</p></div></div><div className="theme-choices"><button className={data.theme !== 'dark' ? 'theme-chosen' : ''} onClick={() => update({ theme: 'light' })}><span className="theme-preview light-preview"><i /><i /><i /></span><b>Light</b>{data.theme !== 'dark' && <CheckCircle2 size={17} />}</button><button className={data.theme === 'dark' ? 'theme-chosen' : ''} onClick={() => update({ theme: 'dark' })}><span className="theme-preview dark-preview"><i /><i /><i /></span><b>Dark</b>{data.theme === 'dark' && <CheckCircle2 size={17} />}</button></div></Card>
+  </div><aside className="settings-aside"><Card className="settings-profile-card"><div className="large-avatar">A</div><h3>Alex Morgan</h3><p>Making today a little better.</p><span className="plan-badge">✦ Free plan</span><div className="settings-profile-stats"><div><b>{data.habits.length}</b><span>habits</span></div><i /><div><b>{data.goals.length}</b><span>goals</span></div><i /><div><b>184</b><span>check-ins</span></div></div></Card><Card className="privacy-card"><span><ShieldCheck size={18} /></span><h3>Your space is yours.</h3><p>Your habits, goals, and reflections are stored privately on this device. We never share your personal journey.</p><button onClick={() => toggle('privacy')}>{data.settings.privacy ? 'Privacy settings · On' : 'Privacy settings · Off'} <ArrowRight size={13} /></button></Card><button className="help-button" onClick={() => notify('We’re here to help — support@habitsphere.app')}><HelpCircle size={16} /> Need a hand? Visit our help center <ArrowRight size={14} /></button></aside></div>
+}
+
+function EntityForm({ type, item, onSave, onCancel }) {
+  const [form, setForm] = useState(() => type === 'habit' ? { title: item?.title || '', category: item?.category || 'Health', frequency: item?.frequency || 'Daily', reminder: item?.reminder || '8:00 AM', duration: item?.duration || '10 min', icon: item?.icon || 'Heart' } : type === 'goal' ? { title: item?.title || '', category: item?.category || 'Personal', target: item?.target || 10, due: item?.due || dateKey(new Date(Date.now() + 30 * 86400000)) } : { title: item?.title || '', time: item?.time || '9:00 AM', priority: item?.priority || 'Medium' })
+  const set = (key, value) => setForm(prev => ({ ...prev, [key]: value }))
+  const categories = type === 'habit' ? ['Health', 'Fitness', 'Learning', 'Productivity', 'Mindfulness', 'Personal'] : type === 'goal' ? ['Personal', 'Health', 'Fitness', 'Learning', 'Productivity', 'Wellness'] : null
+  return <form className="entity-form" onSubmit={e => { e.preventDefault(); onSave(form) }}>
+    <label>{type === 'habit' ? 'Habit name' : type === 'goal' ? 'What would you like to achieve?' : 'Task'}<input autoFocus required value={form.title} onChange={e => set('title', e.target.value)} placeholder={type === 'habit' ? 'e.g. Take a mindful walk' : type === 'goal' ? 'e.g. Read 12 books this year' : 'e.g. Prepare weekly plan'} /></label>
+    {categories && <label>Category<select value={form.category} onChange={e => set('category', e.target.value)}>{categories.map(c => <option key={c}>{c}</option>)}</select></label>}
+    {type === 'habit' && <div className="form-two"><label>Frequency<select value={form.frequency} onChange={e => set('frequency', e.target.value)}><option>Daily</option><option>Weekly</option><option>Custom</option></select></label><label>Reminder<select value={form.reminder} onChange={e => set('reminder', e.target.value)}>{['No reminder', '7:00 AM', '8:00 AM', '9:00 AM', '12:00 PM', '6:00 PM', '8:00 PM', '9:00 PM'].map(v => <option key={v}>{v}</option>)}</select></label></div>}
+    {type === 'habit' && <label>Duration or helpful note<input value={form.duration} onChange={e => set('duration', e.target.value)} placeholder="e.g. 10 minutes" /></label>}
+    {type === 'goal' && <div className="form-two"><label>Target milestones<input type="number" min="1" value={form.target} onChange={e => set('target', Number(e.target.value))} /></label><label>Target date<input type="date" value={form.due} onChange={e => set('due', e.target.value)} /></label></div>}
+    {type === 'task' && <div className="form-two"><label>Time<input value={form.time} onChange={e => set('time', e.target.value)} placeholder="e.g. 10:30 AM" /></label><label>Priority<select value={form.priority} onChange={e => set('priority', e.target.value)}><option>Low</option><option>Medium</option><option>High</option></select></label></div>}
+    <div className="modal-actions"><Button variant="ghost" type="button" onClick={onCancel}>Cancel</Button><Button type="submit"><Check size={15} /> {item ? 'Save changes' : `Create ${type}`}</Button></div>
+  </form>
+}
+
+export default App
