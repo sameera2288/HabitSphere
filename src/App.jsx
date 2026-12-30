@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
-  Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, Bell, BookOpen, Brain,
+  Activity, ArrowRight, ArrowUpRight, BarChart3, Bell, BookOpen, Brain,
   CalendarDays, Check, CheckCheck, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight,
   Circle, Clock3, Coffee, Droplets, Dumbbell, Flame, Flower2, Focus, Heart, HelpCircle,
   Home, Leaf, Lightbulb, ListTodo, LogOut, Menu, MessageCircle, Moon, MoreHorizontal,
@@ -8,11 +8,10 @@ import {
   Trophy, X, Zap
 } from 'lucide-react'
 import {
-  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart,
+  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis
 } from 'recharts'
 
-const today = new Date()
 const dateKey = (date = new Date()) => {
   const y = date.getFullYear(), m = String(date.getMonth() + 1).padStart(2, '0'), d = String(date.getDate()).padStart(2, '0')
   return `${y}-${m}-${d}`
@@ -47,8 +46,27 @@ const makeSeed = () => {
     chats: [{ role: 'assistant', text: 'Good morning, Alex! ☀️ I noticed you’ve been consistent with your morning meditation this week. Small, steady steps are creating a lovely rhythm. What would you like to focus on today?' }]
   }
 }
+const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const loadData = () => {
-  try { return { ...makeSeed(), ...JSON.parse(localStorage.getItem('habitsphere-data') || '{}') } } catch { return makeSeed() }
+  const seed = makeSeed()
+  try {
+    const raw = localStorage.getItem('habitsphere-data')
+    if (!raw) return seed
+    const parsed = JSON.parse(raw)
+    if (!isPlainObject(parsed)) return seed
+    return {
+      ...seed,
+      ...parsed,
+      habits: Array.isArray(parsed.habits) ? parsed.habits : seed.habits,
+      goals: Array.isArray(parsed.goals) ? parsed.goals : seed.goals,
+      tasks: Array.isArray(parsed.tasks) ? parsed.tasks : seed.tasks,
+      chats: Array.isArray(parsed.chats) ? parsed.chats : seed.chats,
+      completed: isPlainObject(parsed.completed) ? parsed.completed : seed.completed,
+      settings: { ...seed.settings, ...(isPlainObject(parsed.settings) ? parsed.settings : {}) },
+    }
+  } catch {
+    return seed
+  }
 }
 const navGroups = [
   { title: 'OVERVIEW', items: [['Dashboard', Home], ['My Habits', CheckCircle2], ['Habit Calendar', CalendarDays], ['Goals', Target]] },
@@ -74,56 +92,119 @@ function EmptyState({ icon: Icon = Circle, title, text, action }) {
 }
 
 function Modal({ title, onClose, children }) {
+  const titleId = useId()
+  const dialogRef = useRef(null)
   useEffect(() => {
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
     const handle = e => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', handle)
-    return () => window.removeEventListener('keydown', handle)
+    if (dialogRef.current && !dialogRef.current.contains(document.activeElement)) dialogRef.current.focus()
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', handle)
+    }
   }, [onClose])
-  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><div className="modal"><div className="modal-head"><h2>{title}</h2><button className="icon-button" onClick={onClose}><X size={19} /></button></div>{children}</div></div>
+  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><div className="modal" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}><div className="modal-head"><h2 id={titleId}>{title}</h2><button className="icon-button" aria-label="Close modal" onClick={onClose}><X size={19} /></button></div>{children}</div></div>
 }
 
 function App() {
   const [data, setData] = useState(loadData)
+  const [now, setNow] = useState(() => new Date())
   const [page, setPage] = useState('Dashboard')
   const [collapsed, setCollapsed] = useState(false)
   const [mobileNav, setMobileNav] = useState(false)
   const [query, setQuery] = useState('')
   const [modal, setModal] = useState(null)
   const [category, setCategory] = useState('All')
-  const [selectedDate, setSelectedDate] = useState(dateKey())
-  const [calendarMonth, setCalendarMonth] = useState(new Date(today.getFullYear(), today.getMonth(), 1))
+  const [selectedDate, setSelectedDate] = useState(() => dateKey())
+  const [calendarMonth, setCalendarMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
   const [noticeOpen, setNoticeOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const [toast, setToast] = useState('')
+  const toastTimerRef = useRef(null)
+  const searchInputRef = useRef(null)
+  const topbarActionsRef = useRef(null)
 
-  useEffect(() => { localStorage.setItem('habitsphere-data', JSON.stringify(data)); document.documentElement.dataset.theme = data.theme || 'light' }, [data])
-  const update = patch => setData(prev => ({ ...prev, ...patch }))
-  const notify = message => { setToast(message); window.setTimeout(() => setToast(''), 2400) }
-  const completedToday = data.completed?.[dateKey()] || []
+  useEffect(() => {
+    const tick = window.setInterval(() => setNow(new Date()), 60000)
+    return () => window.clearInterval(tick)
+  }, [])
+  useEffect(() => {
+    try { localStorage.setItem('habitsphere-data', JSON.stringify(data)) } catch { /* ignore storage quota/privacy errors */ }
+    document.documentElement.dataset.theme = data.theme || 'light'
+  }, [data])
+  useEffect(() => () => { if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current) }, [])
+  useEffect(() => {
+    const onKeyDown = e => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        searchInputRef.current?.focus()
+        searchInputRef.current?.select()
+      } else if (e.key === 'Escape') {
+        setNoticeOpen(false)
+        setProfileOpen(false)
+      }
+    }
+    const onPointerDown = e => {
+      if (topbarActionsRef.current && !topbarActionsRef.current.contains(e.target)) {
+        setNoticeOpen(false)
+        setProfileOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    document.addEventListener('mousedown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('mousedown', onPointerDown)
+    }
+  }, [])
+  const update = patch => setData(prev => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }))
+  const notify = message => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    setToast(message)
+    toastTimerRef.current = window.setTimeout(() => { setToast(''); toastTimerRef.current = null }, 2400)
+  }
+  const todayKey = dateKey(now)
+  const completedToday = (data.completed?.[todayKey] || []).filter(id => data.habits.some(h => h.id === id))
   const completionPct = data.habits.length ? Math.round(completedToday.length / data.habits.length * 100) : 0
   const firstName = 'Alex'
 
   const toggleHabit = id => {
     const key = dateKey()
-    const current = data.completed?.[key] || []
-    update({ completed: { ...data.completed, [key]: current.includes(id) ? current.filter(x => x !== id) : [...current, id] } })
+    update(prev => {
+      const current = prev.completed?.[key] || []
+      return { completed: { ...prev.completed, [key]: current.includes(id) ? current.filter(x => x !== id) : [...current, id] } }
+    })
   }
   const saveHabit = form => {
-    if (modal?.item) update({ habits: data.habits.map(h => h.id === modal.item.id ? { ...h, ...form } : h) })
-    else update({ habits: [...data.habits, { ...form, id: Date.now(), streak: 0, progress: 0, color: categoryColors[form.category] || '#8d73e8' }] })
+    if (modal?.item) update(prev => ({ habits: prev.habits.map(h => h.id === modal.item.id ? { ...h, ...form, color: categoryColors[form.category] || h.color } : h) }))
+    else update(prev => ({ habits: [...prev.habits, { ...form, id: Date.now(), streak: 0, progress: 0, color: categoryColors[form.category] || '#8d73e8' }] }))
     setModal(null); notify(modal?.item ? 'Habit updated' : 'New habit added')
   }
   const saveGoal = form => {
-    if (modal?.item) update({ goals: data.goals.map(g => g.id === modal.item.id ? { ...g, ...form } : g) })
-    else update({ goals: [...data.goals, { ...form, id: Date.now(), current: 0, color: categoryColors[form.category] || '#8d73e8' }] })
+    if (modal?.item) update(prev => ({ goals: prev.goals.map(g => g.id === modal.item.id ? { ...g, ...form } : g) }))
+    else update(prev => ({ goals: [...prev.goals, { ...form, id: Date.now(), current: 0, color: categoryColors[form.category] || '#8d73e8' }] }))
     setModal(null); notify(modal?.item ? 'Goal updated' : 'Goal created')
   }
   const saveTask = form => {
-    if (modal?.item) update({ tasks: data.tasks.map(t => t.id === modal.item.id ? { ...t, ...form } : t) })
-    else update({ tasks: [...data.tasks, { ...form, id: Date.now(), done: false }] })
+    if (modal?.item) update(prev => ({ tasks: prev.tasks.map(t => t.id === modal.item.id ? { ...t, ...form } : t) }))
+    else update(prev => ({ tasks: [...prev.tasks, { ...form, id: Date.now(), done: false }] }))
     setModal(null); notify(modal?.item ? 'Task updated' : 'Task added')
   }
-  const remove = (key, id, label) => { update({ [key]: data[key].filter(item => item.id !== id) }); setModal(null); notify(`${label} deleted`) }
+  const remove = (key, id, label) => {
+    if (key === 'habits') {
+      update(prev => ({
+        habits: prev.habits.filter(item => item.id !== id),
+        completed: Object.fromEntries(
+          Object.entries(prev.completed || {}).map(([day, ids]) => [day, Array.isArray(ids) ? ids.filter(x => x !== id) : []])
+        ),
+      }))
+    } else {
+      update(prev => ({ [key]: prev[key].filter(item => item.id !== id) }))
+    }
+    setModal(null); notify(`${label} deleted`)
+  }
 
   const pageTitles = {
     Dashboard: ['Your daily rhythm, reimagined', 'A little progress each day adds up to big results.'],
@@ -134,14 +215,14 @@ function App() {
     Productivity: ['Make space for what matters', 'Focus on the work that moves you forward.'],
     'AI Assistant': ['Your personal growth companion', 'A thoughtful nudge, whenever you need one.'],
     Analytics: ['Your progress, in perspective', 'Notice the patterns. Celebrate how far you’ve come.'],
-    Settings: ['Make HabitsSphere feel like yours', 'Your preferences, your pace, your personal space.'],
+    Settings: ['Make HabitSphere feel like yours', 'Your preferences, your pace, your personal space.'],
   }
-  const changePage = target => { setPage(target); setMobileNav(false); setQuery('') }
+  const changePage = (target, { preserveQuery = false } = {}) => { setPage(target); setMobileNav(false); if (!preserveQuery) setQuery('') }
 
   return <div className={`app-shell ${collapsed ? 'sidebar-collapsed' : ''}`}>
     {mobileNav && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
     <aside className={`sidebar ${mobileNav ? 'mobile-open' : ''}`}>
-      <div className="brand-row"><span className="brand-mark"><span /><span /><span /><span /></span>{!collapsed && <div className="brand-copy"><b>habits<span>sphere</span></b><small>BUILD BETTER DAYS</small></div>}<button className="collapse-btn" aria-label="Collapse sidebar" onClick={() => setCollapsed(!collapsed)}><ChevronLeft size={17} /></button></div>
+      <div className="brand-row"><span className="brand-mark"><span /><span /><span /><span /></span>{!collapsed && <div className="brand-copy"><b>habit<span>sphere</span></b><small>BUILD BETTER DAYS</small></div>}<button className="collapse-btn" aria-label="Collapse sidebar" onClick={() => setCollapsed(!collapsed)}><ChevronLeft size={17} /></button></div>
       <div className="sidebar-tagline">{!collapsed && <><span>✦</span> Build better habits. Live better days.</>}</div>
       <nav className="side-nav">{navGroups.map(group => <div className="nav-group" key={group.title}>{!collapsed && <div className="nav-label">{group.title}</div>}{group.items.map(([label, Icon]) => <button key={label} title={collapsed ? label : ''} className={`nav-item ${page === label ? 'active' : ''}`} onClick={() => changePage(label)}><Icon size={18} strokeWidth={1.8} /><span>{!collapsed && label}</span>{label === 'AI Assistant' && !collapsed && <span className="nav-new">NEW</span>}</button>)}</div>)}</nav>
       <div className="sidebar-bottom">
@@ -153,23 +234,23 @@ function App() {
     <main className="main-area">
       <header className="topbar">
         <div className="topbar-left"><button className="mobile-menu icon-button" onClick={() => setMobileNav(true)} aria-label="Open menu"><Menu size={21} /></button><div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><b>{page}</b></div></div>
-        <div className="topbar-actions">
-          <label className="search-box"><Search size={16} /><input placeholder="Search anything..." value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && query) changePage('My Habits') }} /><kbd>⌘ K</kbd></label>
-          <div className="popover-wrap"><button className="icon-button notify-button" aria-label="Notifications" onClick={() => setNoticeOpen(!noticeOpen)}><Bell size={18} /><i /></button>{noticeOpen && <div className="popover notification-pop"><div className="popover-heading">Notifications <span className="unread-dot">2 new</span></div><div className="notice-item"><span className="notice-icon purple"><Flame size={15} /></span><span><b>7-day streak!</b><small>You’re building a beautiful rhythm.</small></span></div><div className="notice-item"><span className="notice-icon blue"><Target size={15} /></span><span><b>Goal check-in</b><small>Your mindful morning goal is 60% there.</small></span></div><button className="popover-link" onClick={() => setNoticeOpen(false)}>Mark all as read</button></div>}</div>
+        <div className="topbar-actions" ref={topbarActionsRef}>
+          <label className="search-box"><Search size={16} /><input ref={searchInputRef} placeholder="Search anything..." value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && query.trim()) changePage('My Habits', { preserveQuery: true }) }} /><kbd>⌘ K</kbd></label>
+          <div className="popover-wrap"><button className="icon-button notify-button" aria-label="Notifications" aria-expanded={noticeOpen} onClick={() => { setNoticeOpen(v => !v); setProfileOpen(false) }}><Bell size={18} /><i /></button>{noticeOpen && <div className="popover notification-pop"><div className="popover-heading">Notifications <span className="unread-dot">2 new</span></div><div className="notice-item"><span className="notice-icon purple"><Flame size={15} /></span><span><b>7-day streak!</b><small>You’re building a beautiful rhythm.</small></span></div><div className="notice-item"><span className="notice-icon blue"><Target size={15} /></span><span><b>Goal check-in</b><small>Your mindful morning goal is 60% there.</small></span></div><button className="popover-link" onClick={() => setNoticeOpen(false)}>Mark all as read</button></div>}</div>
           <button className="icon-button" aria-label="Toggle theme" onClick={() => update({ theme: data.theme === 'dark' ? 'light' : 'dark' })}>{data.theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
-          <div className="popover-wrap"><button className="top-avatar" onClick={() => setProfileOpen(!profileOpen)}>A<ChevronDown size={13} /></button>{profileOpen && <div className="popover profile-pop"><b>Alex Morgan</b><small>alex.morgan@email.com</small><button onClick={() => { setProfileOpen(false); changePage('Settings') }}><Settings size={15} /> Account settings</button><button onClick={() => { setProfileOpen(false); notify('You’re all caught up!') }}><LogOut size={15} /> Sign out</button></div>}</div>
+          <div className="popover-wrap"><button className="top-avatar" aria-label="Profile menu" aria-expanded={profileOpen} onClick={() => { setProfileOpen(v => !v); setNoticeOpen(false) }}>A<ChevronDown size={13} /></button>{profileOpen && <div className="popover profile-pop"><b>Alex Morgan</b><small>alex.morgan@email.com</small><button onClick={() => { setProfileOpen(false); changePage('Settings') }}><Settings size={15} /> Account settings</button><button onClick={() => { setProfileOpen(false); notify('You’re all caught up!') }}><LogOut size={15} /> Sign out</button></div>}</div>
         </div>
       </header>
       <div className="page-scroll"><div className="page-content">
-        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot" /> YOUR PERSONAL SPACE <span className="eyebrow-date">{formatDate(today)}</span></div><h1>{page === 'Dashboard' ? `Good ${today.getHours() < 12 ? 'morning' : today.getHours() < 17 ? 'afternoon' : 'evening'}, ${firstName}` : pageTitles[page][0]}<span className="heading-sparkle">✦</span></h1><p>{page === 'Dashboard' ? pageTitles[page][1] : pageTitles[page][1]}</p></div>
+        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot" /> YOUR PERSONAL SPACE <span className="eyebrow-date">{formatDate(now)}</span></div><h1>{page === 'Dashboard' ? `Good ${now.getHours() < 12 ? 'morning' : now.getHours() < 17 ? 'afternoon' : 'evening'}, ${firstName}` : pageTitles[page][0]}<span className="heading-sparkle">✦</span></h1><p>{pageTitles[page][1]}</p></div>
           {page === 'Dashboard' && <Button onClick={() => setModal({ type: 'habit' })}><Plus size={16} /> New habit</Button>}
         </div>
         {page === 'Dashboard' && <Dashboard data={data} completed={completedToday} completionPct={completionPct} onToggle={toggleHabit} onPage={changePage} />}
         {page === 'My Habits' && <HabitsPage data={data} query={query} category={category} setCategory={setCategory} onAdd={() => setModal({ type: 'habit' })} onEdit={item => setModal({ type: 'habit', item })} onDelete={item => setModal({ type: 'confirm', item, kind: 'habit' })} onToggle={toggleHabit} completed={completedToday} />}
-        {page === 'Habit Calendar' && <CalendarPage data={data} month={calendarMonth} setMonth={setCalendarMonth} selected={selectedDate} setSelected={setSelectedDate} />}
-        {page === 'Goals' && <GoalsPage data={data} onAdd={() => setModal({ type: 'goal' })} onEdit={item => setModal({ type: 'goal', item })} onDelete={item => setModal({ type: 'confirm', item, kind: 'goal' })} onProgress={goal => update({ goals: data.goals.map(g => g.id === goal.id ? { ...g, current: Math.min(g.target, g.current + 1) } : g) })} />}
+        {page === 'Habit Calendar' && <CalendarPage data={data} now={now} month={calendarMonth} setMonth={setCalendarMonth} selected={selectedDate} setSelected={setSelectedDate} />}
+        {page === 'Goals' && <GoalsPage data={data} onAdd={() => setModal({ type: 'goal' })} onEdit={item => setModal({ type: 'goal', item })} onDelete={item => setModal({ type: 'confirm', item, kind: 'goal' })} onProgress={goal => update(prev => ({ goals: prev.goals.map(g => g.id === goal.id ? { ...g, current: Math.min(g.target, g.current + 1) } : g) }))} />}
         {page === 'Wellness' && <WellnessPage data={data} update={update} />}
-        {page === 'Productivity' && <ProductivityPage data={data} update={update} onAdd={() => setModal({ type: 'task' })} onEdit={item => setModal({ type: 'task', item })} onDelete={item => setModal({ type: 'confirm', item, kind: 'task' })} />}
+        {page === 'Productivity' && <ProductivityPage data={data} now={now} update={update} notify={notify} onAdd={() => setModal({ type: 'task' })} onEdit={item => setModal({ type: 'task', item })} onDelete={item => setModal({ type: 'confirm', item, kind: 'task' })} />}
         {page === 'AI Assistant' && <AssistantPage data={data} update={update} />}
         {page === 'Analytics' && <AnalyticsPage data={data} />}
         {page === 'Settings' && <SettingsPage data={data} update={update} notify={notify} />}
@@ -228,16 +309,17 @@ function HabitsPage({ data, query, category, setCategory, onAdd, onEdit, onDelet
   </>
 }
 
-function CalendarPage({ data, month, setMonth, selected, setSelected }) {
+function CalendarPage({ data, now, month, setMonth, selected, setSelected }) {
   const year = month.getFullYear(), monthIndex = month.getMonth(), firstDay = new Date(year, monthIndex, 1).getDay(), days = new Date(year, monthIndex + 1, 0).getDate()
   const cells = [...Array(firstDay).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)]
-  const chosen = new Date(`${selected}T12:00:00`), selectedHabits = data.completed?.[selected] || []
+  const chosen = new Date(`${selected}T12:00:00`), validIds = new Set(data.habits.map(h => h.id)), selectedHabits = (data.completed?.[selected] || []).filter(id => validIds.has(id))
+  const todayKey = dateKey(now)
   const move = n => setMonth(new Date(year, monthIndex + n, 1))
-  return <div className="calendar-layout"><Card className="calendar-card"><div className="calendar-toolbar"><div><h3>{month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h3><p>Your consistency, one day at a time.</p></div><div className="month-nav"><button onClick={() => move(-1)} aria-label="Previous month"><ChevronLeft size={17} /></button><button onClick={() => setMonth(new Date(today.getFullYear(), today.getMonth(), 1))}>Today</button><button onClick={() => move(1)} aria-label="Next month"><ChevronRight size={17} /></button></div></div>
-    <div className="calendar-grid">{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => <div key={d} className="calendar-weekday">{d}</div>)}{cells.map((day, i) => { const date = day ? dateKey(new Date(year, monthIndex, day)) : '', count = data.completed?.[date]?.length || 0, isToday = date === dateKey(), isSelected = date === selected, isPast = date && date < dateKey(); return <button key={`${i}-${day}`} disabled={!day} onClick={() => setSelected(date)} className={`calendar-day ${!day ? 'blank' : ''} ${isToday ? 'is-today' : ''} ${isSelected ? 'is-selected' : ''}`}><span>{day}</span>{day && <div className="day-dots">{count >= 5 ? <i className="many-dots" /> : count ? Array.from({ length: Math.min(count, 4) }, (_, n) => <i key={n} />) : isPast && <i className="missed-day-dot" />}</div>}</button> })}</div>
+  return <div className="calendar-layout"><Card className="calendar-card"><div className="calendar-toolbar"><div><h3>{month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</h3><p>Your consistency, one day at a time.</p></div><div className="month-nav"><button onClick={() => move(-1)} aria-label="Previous month"><ChevronLeft size={17} /></button><button onClick={() => setMonth(new Date(now.getFullYear(), now.getMonth(), 1))}>Today</button><button onClick={() => move(1)} aria-label="Next month"><ChevronRight size={17} /></button></div></div>
+    <div className="calendar-grid">{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => <div key={d} className="calendar-weekday">{d}</div>)}{cells.map((day, i) => { const date = day ? dateKey(new Date(year, monthIndex, day)) : '', count = (data.completed?.[date] || []).filter(id => validIds.has(id)).length, isToday = date === todayKey, isSelected = date === selected, isPast = date && date < todayKey; return <button key={`${i}-${day}`} disabled={!day} onClick={() => setSelected(date)} className={`calendar-day ${!day ? 'blank' : ''} ${isToday ? 'is-today' : ''} ${isSelected ? 'is-selected' : ''}`}><span>{day}</span>{day && <div className="day-dots">{count >= 5 ? <i className="many-dots" /> : count ? Array.from({ length: Math.min(count, 4) }, (_, n) => <i key={n} />) : isPast && <i className="missed-day-dot" />}</div>}</button> })}</div>
     <div className="calendar-legend"><span><i className="legend-dot" /> Completed</span><span><i className="legend-dot missed" /> Missed</span><span><i className="legend-dot today-dot" /> Today</span></div>
     </Card>
-    <Card className="date-detail"><div className="detail-date-label">YOUR DAY</div><div className="detail-date-number">{chosen.toLocaleDateString('en-US', { day: '2-digit' })}</div><h3>{chosen.toLocaleDateString('en-US', { weekday: 'long', month: 'long' })}</h3><p className="detail-sub">{selected === dateKey() ? 'Today’s little wins' : 'A look back at your progress'}</p><div className="detail-summary"><span><CheckCircle2 size={16} /> Completed</span><b>{selectedHabits.length} <small>/ {data.habits.length}</small></b></div><ProgressBar value={data.habits.length ? selectedHabits.length / data.habits.length * 100 : 0} /><div className="date-habits-list">{data.habits.length ? data.habits.map(h => { const Icon = iconMap[h.icon] || Circle, done = selectedHabits.includes(h.id); return <div key={h.id} className="date-habit"><IconTile icon={Icon} color={h.color} size={33} /><span>{h.title}</span>{done ? <CheckCircle2 className="date-done" size={17} /> : <Circle className="date-missed" size={17} />}</div> }) : <EmptyState icon={CheckCircle2} title="No habits to track" text="Add a habit to see your progress here." />}</div></Card>
+    <Card className="date-detail"><div className="detail-date-label">YOUR DAY</div><div className="detail-date-number">{chosen.toLocaleDateString('en-US', { day: '2-digit' })}</div><h3>{chosen.toLocaleDateString('en-US', { weekday: 'long', month: 'long' })}</h3><p className="detail-sub">{selected === todayKey ? 'Today’s little wins' : 'A look back at your progress'}</p><div className="detail-summary"><span><CheckCircle2 size={16} /> Completed</span><b>{selectedHabits.length} <small>/ {data.habits.length}</small></b></div><ProgressBar value={data.habits.length ? selectedHabits.length / data.habits.length * 100 : 0} /><div className="date-habits-list">{data.habits.length ? data.habits.map(h => { const Icon = iconMap[h.icon] || Circle, done = selectedHabits.includes(h.id); return <div key={h.id} className="date-habit"><IconTile icon={Icon} color={h.color} size={33} /><span>{h.title}</span>{done ? <CheckCircle2 className="date-done" size={17} /> : <Circle className="date-missed" size={17} />}</div> }) : <EmptyState icon={CheckCircle2} title="No habits to track" text="Add a habit to see your progress here." />}</div></Card>
   </div>
 }
 
@@ -264,8 +346,8 @@ function WellnessPage({ data, update }) {
     <div className="wellness-banner"><span className="wellness-banner-emoji">🌿</span><div><b>Give yourself a moment.</b><p>Wellness isn’t a destination—it’s how you care for yourself along the way.</p></div><span className="banner-sun">☀️</span></div>
     <SectionTitle title="Your daily wellbeing" subtitle="A gentle check-in with yourself." />
     <div className="wellness-grid">
-      <Card className="water-card"><div className="wellness-card-title"><IconTile icon={Droplets} color="#6eafe9" size={40} /><div><h3>Water intake</h3><p>Stay hydrated, feel your best.</p></div><span className="more-btn" aria-hidden="true"><MoreHorizontal size={19} /></span></div><div className="water-progress"><div className="water-amount"><strong>{data.water}</strong><span> / {waterTarget} glasses</span><small>{Math.round(data.water / waterTarget * 100)}% of daily goal</small></div><div className="water-glass"><div style={{ height: `${Math.min(100, data.water / waterTarget * 100)}%` }} /><Droplets size={23} /></div></div><div className="water-dots">{Array.from({ length: waterTarget }, (_, i) => <span className={i < data.water ? 'filled' : ''} key={i}><Droplets size={15} /></span>)}</div><div className="wellness-actions"><button onClick={() => update({ water: Math.max(0, data.water - 1) })}>− Remove one</button><Button variant="soft" onClick={() => update({ water: Math.min(waterTarget, data.water + 1) })}><Plus size={14} /> Log a glass</Button></div><label className="target-select">Daily goal <select value={waterTarget} onChange={e => setWaterTarget(Number(e.target.value))}><option value="6">6 glasses</option><option value="8">8 glasses</option><option value="10">10 glasses</option><option value="12">12 glasses</option></select></label></Card>
-      <Card className="sleep-card"><div className="wellness-card-title"><IconTile icon={Moon} color="#8880da" size={40} /><div><h3>Sleep tracker</h3><p>Rest well, rise gently.</p></div><span className="more-btn" aria-hidden="true"><MoreHorizontal size={19} /></span></div><div className="sleep-amount"><strong>{Number(data.sleep).toFixed(1)}</strong><span>hrs</span><div className="sleep-quality"><span>↗</span> Restful night</div></div><div className="sleep-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={[{ t: '10pm', v: 22 }, { t: '12am', v: 42 }, { t: '2am', v: 32 }, { t: '4am', v: 64 }, { t: '6am', v: 48 }, { t: '8am', v: 79 }]}><defs><linearGradient id="sleepGrad" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#9385e8" stopOpacity=".34" /><stop offset="95%" stopColor="#9385e8" stopOpacity="0" /></linearGradient></defs><Area type="monotone" dataKey="v" stroke="#9583e6" strokeWidth={2} fill="url(#sleepGrad)" /></AreaChart></ResponsiveContainer></div><div className="sleep-controls"><span>Last night’s sleep</span><label><input type="number" min="0" max="24" step=".5" value={data.sleep} onChange={e => update({ sleep: Number(e.target.value) })} /> hrs</label></div></Card>
+      <Card className="water-card"><div className="wellness-card-title"><IconTile icon={Droplets} color="#6eafe9" size={40} /><div><h3>Water intake</h3><p>Stay hydrated, feel your best.</p></div><span className="more-btn" aria-hidden="true"><MoreHorizontal size={19} /></span></div><div className="water-progress"><div className="water-amount"><strong>{data.water}</strong><span> / {waterTarget} glasses</span><small>{Math.min(100, Math.round(data.water / waterTarget * 100))}% of daily goal</small></div><div className="water-glass"><div style={{ height: `${Math.min(100, data.water / waterTarget * 100)}%` }} /><Droplets size={23} /></div></div><div className="water-dots">{Array.from({ length: waterTarget }, (_, i) => <span className={i < Math.min(data.water, waterTarget) ? 'filled' : ''} key={i}><Droplets size={15} /></span>)}</div><div className="wellness-actions"><button onClick={() => update({ water: Math.max(0, data.water - 1) })}>− Remove one</button><Button variant="soft" onClick={() => update({ water: Math.min(waterTarget, data.water + 1) })}><Plus size={14} /> Log a glass</Button></div><label className="target-select">Daily goal <select value={waterTarget} onChange={e => setWaterTarget(Number(e.target.value))}><option value="6">6 glasses</option><option value="8">8 glasses</option><option value="10">10 glasses</option><option value="12">12 glasses</option></select></label></Card>
+      <Card className="sleep-card"><div className="wellness-card-title"><IconTile icon={Moon} color="#8880da" size={40} /><div><h3>Sleep tracker</h3><p>Rest well, rise gently.</p></div><span className="more-btn" aria-hidden="true"><MoreHorizontal size={19} /></span></div><div className="sleep-amount"><strong>{Number(data.sleep).toFixed(1)}</strong><span>hrs</span><div className="sleep-quality"><span>↗</span> Restful night</div></div><div className="sleep-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={[{ t: '10pm', v: 22 }, { t: '12am', v: 42 }, { t: '2am', v: 32 }, { t: '4am', v: 64 }, { t: '6am', v: 48 }, { t: '8am', v: 79 }]}><defs><linearGradient id="sleepGrad" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#9385e8" stopOpacity=".34" /><stop offset="95%" stopColor="#9385e8" stopOpacity="0" /></linearGradient></defs><Area type="monotone" dataKey="v" stroke="#9583e6" strokeWidth={2} fill="url(#sleepGrad)" /></AreaChart></ResponsiveContainer></div><div className="sleep-controls"><span>Last night’s sleep</span><label><input type="number" min="0" max="24" step=".5" value={data.sleep} onChange={e => { const val = Number(e.target.value); update({ sleep: Number.isFinite(val) ? Math.min(24, Math.max(0, val)) : 0 }) }} /> hrs</label></div></Card>
       <Card className="mood-card"><div className="wellness-card-title"><IconTile icon={Heart} color="#e98da2" size={40} /><div><h3>Mood check-in</h3><p>There’s no wrong way to feel.</p></div></div><div className="mood-prompt">How are you feeling today?</div><div className="mood-options">{moods.map(m => <button key={m.name} className={data.mood === m.name ? 'mood-selected' : ''} onClick={() => update({ mood: m.name })}><span>{m.emoji}</span><small>{m.name}</small></button>)}</div><div className="mood-selected-note"><Sparkles size={15} /> {data.mood ? `Feeling ${data.mood.toLowerCase()} is part of your journey.` : 'Choose the feeling closest to you.'}</div></Card>
       <Card className="mindful-card"><div className="wellness-card-title"><IconTile icon={Brain} color="#a17ee0" size={40} /><div><h3>Mindful moments</h3><p>Find your quiet in the everyday.</p></div></div><div className="mindful-center"><div className="mindful-ring"><div><strong>{data.mindful}</strong><span>minutes</span></div></div><div><b>Your mindful time</b><small>Daily intention · 15 min</small><ProgressBar value={data.mindful / 15 * 100} color="#9b7bea" /></div></div><div className="mindful-actions"><button onClick={() => update({ mindful: Math.max(0, data.mindful - 5) })}>− 5 min</button><Button variant="soft" onClick={() => update({ mindful: data.mindful + 5 })}><Plus size={14} /> Add 5 minutes</Button></div></Card>
     </div>
@@ -273,17 +355,28 @@ function WellnessPage({ data, update }) {
   </>
 }
 
-function ProductivityPage({ data, update, onAdd, onEdit, onDelete }) {
+function ProductivityPage({ data, now, update, notify, onAdd, onEdit, onDelete }) {
   const [duration, setDuration] = useState(25), [seconds, setSeconds] = useState(25 * 60), [running, setRunning] = useState(false), [mode, setMode] = useState('Focus')
+  const durationOptions = mode === 'Focus' ? [15, 25, 45] : [5, 10, 15]
   useEffect(() => { setSeconds(duration * 60) }, [duration])
-  useEffect(() => { if (!running) return undefined; const timer = window.setInterval(() => setSeconds(s => { if (s <= 1) { setRunning(false); return 0 } return s - 1 }), 1000); return () => window.clearInterval(timer) }, [running])
+  useEffect(() => {
+    if (!running) return undefined
+    const timer = window.setInterval(() => setSeconds(s => Math.max(0, s - 1)), 1000)
+    return () => window.clearInterval(timer)
+  }, [running])
+  useEffect(() => {
+    if (running && seconds === 0) {
+      setRunning(false)
+      notify(mode === 'Focus' ? 'Focus session complete! Time for a short break.' : 'Break finished! Ready when you are.')
+    }
+  }, [running, seconds, mode, notify])
   const done = data.tasks.filter(t => t.done).length
-  const toggleTask = id => update({ tasks: data.tasks.map(t => t.id === id ? { ...t, done: !t.done } : t) })
+  const toggleTask = id => update(prev => ({ tasks: prev.tasks.map(t => t.id === id ? { ...t, done: !t.done } : t) }))
   return <>
     <div className="productivity-top"><div className="productivity-welcome"><span className="prod-spark">✦</span><div><b>One thing at a time.</b><p>Make today count, without doing it all at once.</p></div></div><div className="productivity-summary"><div><b>{done}<small>/{data.tasks.length}</small></b><span>tasks done</span></div><div className="summary-divider" /><div><b>{data.tasks.filter(t => t.priority === 'High' && !t.done).length}</b><span>high priority</span></div></div></div>
-    <div className="productivity-grid"><Card className="task-card"><div className="card-header"><div><h3>Today’s focus list</h3><p>{formatDate(today)}</p></div><Button variant="soft" onClick={onAdd}><Plus size={15} /> Add task</Button></div><div className="task-progress-summary"><span>{done === data.tasks.length ? 'Everything done!' : `${data.tasks.length - done} things to focus on`}</span><span>{data.tasks.length ? Math.round(done / data.tasks.length * 100) : 0}%</span><ProgressBar value={data.tasks.length ? done / data.tasks.length * 100 : 0} /></div><div className="task-list">{data.tasks.map(task => <div className={`task-row ${task.done ? 'task-done' : ''}`} key={task.id}><button className={`task-checkbox ${task.done ? 'checked' : ''}`} onClick={() => toggleTask(task.id)} aria-label={`Mark ${task.title} ${task.done ? 'incomplete' : 'complete'}`}>{task.done && <Check size={14} />}</button><div className="task-text"><b>{task.title}</b><span><Clock3 size={12} /> {task.time}</span></div><span className={`priority priority-${task.priority.toLowerCase()}`}>{task.priority}</span><button className="task-edit" onClick={() => onEdit(task)} aria-label="Edit task"><Pencil size={14} /></button><button className="task-edit delete-task" onClick={() => onDelete(task)} aria-label="Delete task"><Trash2 size={14} /></button></div>)}</div>{!data.tasks.length && <EmptyState icon={ListTodo} title="A clear slate" text="Add a task to give your day a little direction." />}</Card>
-    <Card className="pomodoro-card"><span className="focus-pill"><Focus size={13} /> FOCUS ROOM</span><h3>{mode === 'Focus' ? 'Time to focus.' : 'Take a breath.'}</h3><p>{mode === 'Focus' ? 'A little focused time goes a long way.' : 'A small pause helps you come back refreshed.'}</p><div className="timer-circle" style={{ '--timer-progress': `${seconds / (duration * 60) * 360}deg` }}><div><strong>{String(Math.floor(seconds / 60)).padStart(2, '0')}:{String(seconds % 60).padStart(2, '0')}</strong><span>{running ? 'IN THE ZONE' : 'READY WHEN YOU ARE'}</span></div></div><div className="timer-controls"><button className="timer-play" onClick={() => { if (seconds === 0) setSeconds(duration * 60); setRunning(!running) }}>{running ? 'Pause' : seconds === 0 ? 'Start again' : 'Start focus'}</button><button className="timer-reset" onClick={() => { setRunning(false); setSeconds(duration * 60) }} aria-label="Reset timer"><span>↺</span></button></div><div className="timer-modes">{['Focus', 'Short break'].map(m => <button className={mode === m ? 'mode-selected' : ''} onClick={() => { setMode(m); setRunning(false); setDuration(m === 'Focus' ? 25 : 5) }} key={m}>{m}</button>)}<select value={duration} onChange={e => setDuration(Number(e.target.value))}><option value="15">15 min</option><option value="25">25 min</option><option value="45">45 min</option></select></div></Card></div>
-    <Card className="productivity-tip"><span><Lightbulb size={18} /></span><div><b>A gentle reminder</b><p>You don’t have to do everything today. Just the next thing.</p></div><span className="tip-credit">— Your HabitsSphere coach</span></Card>
+    <div className="productivity-grid"><Card className="task-card"><div className="card-header"><div><h3>Today’s focus list</h3><p>{formatDate(now)}</p></div><Button variant="soft" onClick={onAdd}><Plus size={15} /> Add task</Button></div><div className="task-progress-summary"><span>{done === data.tasks.length ? 'Everything done!' : `${data.tasks.length - done} things to focus on`}</span><span>{data.tasks.length ? Math.round(done / data.tasks.length * 100) : 0}%</span><ProgressBar value={data.tasks.length ? done / data.tasks.length * 100 : 0} /></div><div className="task-list">{data.tasks.map(task => <div className={`task-row ${task.done ? 'task-done' : ''}`} key={task.id}><button className={`task-checkbox ${task.done ? 'checked' : ''}`} onClick={() => toggleTask(task.id)} aria-label={`Mark ${task.title} ${task.done ? 'incomplete' : 'complete'}`}>{task.done && <Check size={14} />}</button><div className="task-text"><b>{task.title}</b><span><Clock3 size={12} /> {task.time}</span></div><span className={`priority priority-${task.priority.toLowerCase()}`}>{task.priority}</span><button className="task-edit" onClick={() => onEdit(task)} aria-label="Edit task"><Pencil size={14} /></button><button className="task-edit delete-task" onClick={() => onDelete(task)} aria-label="Delete task"><Trash2 size={14} /></button></div>)}</div>{!data.tasks.length && <EmptyState icon={ListTodo} title="A clear slate" text="Add a task to give your day a little direction." />}</Card>
+    <Card className="pomodoro-card"><span className="focus-pill"><Focus size={13} /> FOCUS ROOM</span><h3>{mode === 'Focus' ? 'Time to focus.' : 'Take a breath.'}</h3><p>{mode === 'Focus' ? 'A little focused time goes a long way.' : 'A small pause helps you come back refreshed.'}</p><div className="timer-circle" style={{ '--timer-progress': `${seconds / (duration * 60) * 360}deg` }}><div><strong>{String(Math.floor(seconds / 60)).padStart(2, '0')}:{String(seconds % 60).padStart(2, '0')}</strong><span>{running ? 'IN THE ZONE' : 'READY WHEN YOU ARE'}</span></div></div><div className="timer-controls"><button className="timer-play" onClick={() => { if (seconds === 0) setSeconds(duration * 60); setRunning(!running) }}>{running ? 'Pause' : seconds === 0 ? 'Start again' : 'Start focus'}</button><button className="timer-reset" onClick={() => { setRunning(false); setSeconds(duration * 60) }} aria-label="Reset timer"><span>↺</span></button></div><div className="timer-modes">{['Focus', 'Short break'].map(m => <button className={mode === m ? 'mode-selected' : ''} onClick={() => { setMode(m); setRunning(false); setDuration(m === 'Focus' ? 25 : 5) }} key={m}>{m}</button>)}<select aria-label="Timer duration" value={duration} onChange={e => { setRunning(false); setDuration(Number(e.target.value)) }}>{durationOptions.map(m => <option key={m} value={m}>{m} min</option>)}</select></div></Card></div>
+    <Card className="productivity-tip"><span><Lightbulb size={18} /></span><div><b>A gentle reminder</b><p>You don’t have to do everything today. Just the next thing.</p></div><span className="tip-credit">— Your HabitSphere coach</span></Card>
   </>
 }
 
@@ -303,7 +396,7 @@ function AssistantPage({ data, update }) {
     update({ chats: [...data.chats, { role: 'user', text: message }, { role: 'assistant', text: responses[data.chats.filter(c => c.role === 'user').length % responses.length] }] })
     setDraft('')
   }
-  return <div className="assistant-layout"><Card className="chat-card"><div className="chat-header"><div className="assistant-avatar"><Sparkles size={19} /></div><div><b>Your HabitsSphere coach</b><span><i /> Here for you, anytime</span></div><button className="chat-history-button" onClick={() => setHistoryOpen(!historyOpen)}><Clock3 size={15} /> History</button></div>{historyOpen && <div className="chat-history"><b>Recent conversations</b><button onClick={() => setHistoryOpen(false)}>Building a calmer morning <span>Today</span></button><button onClick={() => setHistoryOpen(false)}>Staying steady on busy days <span>Yesterday</span></button></div>}
+  return <div className="assistant-layout"><Card className="chat-card"><div className="chat-header"><div className="assistant-avatar"><Sparkles size={19} /></div><div><b>Your HabitSphere coach</b><span><i /> Here for you, anytime</span></div><button className="chat-history-button" onClick={() => setHistoryOpen(!historyOpen)}><Clock3 size={15} /> History</button></div>{historyOpen && <div className="chat-history"><b>Recent conversations</b><button onClick={() => setHistoryOpen(false)}>Building a calmer morning <span>Today</span></button><button onClick={() => setHistoryOpen(false)}>Staying steady on busy days <span>Yesterday</span></button></div>}
       <div className="chat-messages">{data.chats.map((message, i) => <div className={`chat-message ${message.role}`} key={i}>{message.role === 'assistant' && <div className="chat-bot-icon"><Sparkles size={14} /></div>}<div className="message-bubble">{message.text}<small>{message.role === 'assistant' ? 'Your coach' : 'You'} · {i === 0 ? 'Just now' : 'Now'}</small></div>{message.role === 'user' && <div className="chat-user-icon">A</div>}</div>)}</div>
       <div className="suggestions"><span>TRY ASKING</span>{suggestions.map(s => <button key={s} onClick={() => send(s)}>{s}<ArrowUpRight size={12} /></button>)}</div><form className="chat-composer" onSubmit={e => { e.preventDefault(); send(draft) }}><input value={draft} onChange={e => setDraft(e.target.value)} placeholder="Share what’s on your mind..." /><button disabled={!draft.trim()} aria-label="Send message"><ArrowRight size={18} /></button></form><div className="chat-disclaimer"><ShieldCheck size={13} /> A kind, judgment-free space. Your chats stay on this device.</div></Card>
       <div className="assistant-aside"><div className="assistant-aside-art"><div className="orb-ring ring-one" /><div className="orb-ring ring-two" /><span><Sparkles size={27} /></span><i>✦</i><b>✧</b></div><Card className="coach-note"><span className="coach-label"><Sparkles size={13} /> A NOTE FOR YOU</span><h3>You don’t have to have it all figured out.</h3><p>Growth isn’t a straight line. Be gentle with yourself as you find your way.</p><span className="coach-sign">With care, your coach 💜</span></Card><Card className="quick-stats"><span>YOUR JOURNEY SO FAR</span><div><b>{data.habits.length}</b><small>habits nurtured</small><i /><b>{Math.max(0, ...data.habits.map(h => h.streak))}</b><small>day best streak</small></div></Card></div></div>
@@ -333,14 +426,24 @@ function SettingsPage({ data, update, notify }) {
 
 function EntityForm({ type, item, onSave, onCancel }) {
   const [form, setForm] = useState(() => type === 'habit' ? { title: item?.title || '', category: item?.category || 'Health', frequency: item?.frequency || 'Daily', reminder: item?.reminder || '8:00 AM', duration: item?.duration || '10 min', icon: item?.icon || 'Heart' } : type === 'goal' ? { title: item?.title || '', category: item?.category || 'Personal', target: item?.target || 10, due: item?.due || dateKey(new Date(Date.now() + 30 * 86400000)) } : { title: item?.title || '', time: item?.time || '9:00 AM', priority: item?.priority || 'Medium' })
-  const set = (key, value) => setForm(prev => ({ ...prev, [key]: value }))
+  const [error, setError] = useState('')
+  const set = (key, value) => { setError(''); setForm(prev => ({ ...prev, [key]: value })) }
+  const handleSubmit = e => {
+    e.preventDefault()
+    const trimmedTitle = form.title.trim()
+    if (!trimmedTitle) { setError(`Please enter a ${type} name.`); return }
+    const cleaned = type === 'goal'
+      ? { ...form, title: trimmedTitle, target: Math.max(1, Math.round(Number(form.target) || 1)) }
+      : { ...form, title: trimmedTitle, ...(type === 'habit' ? { duration: form.duration.trim() || '10 min' } : { time: form.time.trim() || '9:00 AM' }) }
+    onSave(cleaned)
+  }
   const categories = type === 'habit' ? ['Health', 'Fitness', 'Learning', 'Productivity', 'Mindfulness', 'Personal'] : type === 'goal' ? ['Personal', 'Health', 'Fitness', 'Learning', 'Productivity', 'Wellness'] : null
-  return <form className="entity-form" onSubmit={e => { e.preventDefault(); onSave(form) }}>
-    <label>{type === 'habit' ? 'Habit name' : type === 'goal' ? 'What would you like to achieve?' : 'Task'}<input autoFocus required value={form.title} onChange={e => set('title', e.target.value)} placeholder={type === 'habit' ? 'e.g. Take a mindful walk' : type === 'goal' ? 'e.g. Read 12 books this year' : 'e.g. Prepare weekly plan'} /></label>
+  return <form className="entity-form" onSubmit={handleSubmit}>
+    <label>{type === 'habit' ? 'Habit name' : type === 'goal' ? 'What would you like to achieve?' : 'Task'}<input autoFocus required value={form.title} onChange={e => set('title', e.target.value)} placeholder={type === 'habit' ? 'e.g. Take a mindful walk' : type === 'goal' ? 'e.g. Read 12 books this year' : 'e.g. Prepare weekly plan'} />{error && <small className="form-error" role="alert">{error}</small>}</label>
     {categories && <label>Category<select value={form.category} onChange={e => set('category', e.target.value)}>{categories.map(c => <option key={c}>{c}</option>)}</select></label>}
     {type === 'habit' && <div className="form-two"><label>Frequency<select value={form.frequency} onChange={e => set('frequency', e.target.value)}><option>Daily</option><option>Weekly</option><option>Custom</option></select></label><label>Reminder<select value={form.reminder} onChange={e => set('reminder', e.target.value)}>{['No reminder', '7:00 AM', '8:00 AM', '9:00 AM', '12:00 PM', '6:00 PM', '8:00 PM', '9:00 PM'].map(v => <option key={v}>{v}</option>)}</select></label></div>}
     {type === 'habit' && <label>Duration or helpful note<input value={form.duration} onChange={e => set('duration', e.target.value)} placeholder="e.g. 10 minutes" /></label>}
-    {type === 'goal' && <div className="form-two"><label>Target milestones<input type="number" min="1" value={form.target} onChange={e => set('target', Number(e.target.value))} /></label><label>Target date<input type="date" value={form.due} onChange={e => set('due', e.target.value)} /></label></div>}
+    {type === 'goal' && <div className="form-two"><label>Target milestones<input type="number" min="1" step="1" value={form.target} onChange={e => set('target', Number(e.target.value))} /></label><label>Target date<input type="date" value={form.due} onChange={e => set('due', e.target.value)} /></label></div>}
     {type === 'task' && <div className="form-two"><label>Time<input value={form.time} onChange={e => set('time', e.target.value)} placeholder="e.g. 10:30 AM" /></label><label>Priority<select value={form.priority} onChange={e => set('priority', e.target.value)}><option>Low</option><option>Medium</option><option>High</option></select></label></div>}
     <div className="modal-actions"><Button variant="ghost" type="button" onClick={onCancel}>Cancel</Button><Button type="submit"><Check size={15} /> {item ? 'Save changes' : `Create ${type}`}</Button></div>
   </form>
